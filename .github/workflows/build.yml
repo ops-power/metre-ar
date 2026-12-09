@@ -1,0 +1,41 @@
+name: Compiler l'app iPhone
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Installer XcodeGen
+        run: brew install xcodegen
+
+      - name: Générer le projet Xcode
+        run: xcodegen generate
+
+      - name: Tests des calculs (simulateur)
+        run: |
+          UDID=$(xcrun simctl list devices available -j | python3 -c "import json,sys; d=json.load(sys.stdin)['devices']; print(next(x['udid'] for k,v in d.items() if 'iOS' in k for x in v if 'iPhone' in x['name']))")
+          xcodebuild test -project MetreAR.xcodeproj -scheme MetreARTests -destination "id=$UDID"
+
+      - name: Compiler pour iPhone (non signé)
+        run: |
+          xcodebuild -project MetreAR.xcodeproj -scheme MetreAR -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build
+
+      - name: Créer MetreAR.ipa
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/MetreAR.app Payload/
+          zip -qr MetreAR.ipa Payload
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MetreAR-ipa
+          path: MetreAR.ipa
+          retention-days: 30

@@ -1,0 +1,45 @@
+name: MetreAR
+options:
+  bundleIdPrefix: com.opspower
+  deploymentTarget:
+    iOS: "17.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+targets:
+  MetreAR:
+    type: application
+    platform: iOS
+    sources: [MetreAR]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.opspower.metrear
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_CFBundleDisplayName: "Métré AR"
+        INFOPLIST_KEY_NSCameraUsageDescription: "La caméra sert à poser les points de mesure."
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: UIInterfaceOrientationPortrait
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+        TARGETED_DEVICE_FAMILY: "1"
+  MetreARTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - MetreARTests
+      - MetreAR/Calculs.swift
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.opspower.metrear.tests
+schemes:
+  MetreAR:
+    build:
+      targets:
+        MetreAR: all
+  MetreARTests:
+    build:
+      targets:
+        MetreARTests: [test]
+    test:
+      targets: [MetreARTests]
