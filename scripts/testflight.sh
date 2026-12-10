@@ -12,7 +12,7 @@ KEY="$TMP/AuthKey_${ASC_KEY_ID}.p8"
 BODY=$(printf '%s' "$ASC_KEY_P8" | tr -d '\r' \
   | sed -e 's/-----BEGIN PRIVATE KEY-----//g' -e 's/-----END PRIVATE KEY-----//g' -e 's/\\n//g' | tr -d ' \n\t"')
 { echo "-----BEGIN PRIVATE KEY-----"; printf '%s\n' "$BODY" | fold -w 64; echo "-----END PRIVATE KEY-----"; } > "$KEY"
-if ! printf '%s' "$BODY" | base64 -D > /dev/null 2>&1 && ! printf '%s' "$BODY" | base64 -d > /dev/null 2>&1; then
+if [ ${#BODY} -lt 100 ] || ! printf '%s' "$BODY" | base64 -D > /dev/null 2>&1 && ! printf '%s' "$BODY" | base64 -d > /dev/null 2>&1; then
   echo "ERREUR : ASC_KEY_P8 ne contient pas une clé .p8 valide (${#BODY} caractères après nettoyage)."
   echo "Recollez tout le contenu du fichier AuthKey_XXXX.p8 ouvert dans le Bloc-notes."
   exit 1
