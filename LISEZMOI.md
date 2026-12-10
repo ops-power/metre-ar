@@ -15,9 +15,9 @@ et le volume à partir de points posés avec la caméra.
 5. **Projet** : le total de toutes les sections, et le bouton **Partager** pour envoyer le résumé.
 
 ## Installer sur l'iPhone depuis Windows (sans Mac)
-1. Sur GitHub, ouvrez l'onglet **Actions**, puis la dernière compilation marquée d'un crochet vert.
-2. En bas de la page, dans **Artifacts**, téléchargez **MetreAR-ipa** et décompressez-le.
-   Vous obtenez le fichier `MetreAR.ipa`.
+1. Téléchargez **MetreAR.ipa** avec ce lien direct :
+   https://github.com/ops-power/metre-ar/releases/latest/download/MetreAR.ipa
+2. Le fichier se trouve dans votre dossier **Téléchargements**.
 3. Installez **iTunes depuis le site d'Apple** (pas la version du Microsoft Store),
    puis **Sideloadly** (sideloadly.io).
 4. Branchez l'iPhone en USB et acceptez **« Se fier à cet ordinateur »**.

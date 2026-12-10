@@ -4,6 +4,9 @@ on:
   push:
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-15-intel  # Mac Intel : plus disponible que les Mac arm64
@@ -39,3 +42,13 @@ jobs:
           name: MetreAR-ipa
           path: MetreAR.ipa
           retention-days: 30
+
+      - name: Publier dans Releases (lien de téléchargement direct)
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="Version compilée le $(date -u +%Y-%m-%d) à partir de ${GITHUB_SHA::7}. Installer avec Sideloadly (voir LISEZMOI.md)."
+          gh release view derniere-version >/dev/null 2>&1 || gh release create derniere-version --title "Métré AR – dernière version" --notes "$NOTES" --latest
+          gh release edit derniere-version --notes "$NOTES"
+          gh release upload derniere-version MetreAR.ipa --clobber
