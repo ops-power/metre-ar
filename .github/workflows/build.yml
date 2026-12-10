@@ -11,6 +11,8 @@ jobs:
   build:
     runs-on: macos-15-intel  # Mac Intel : plus disponible que les Mac arm64
     timeout-minutes: 30
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
     steps:
       - uses: actions/checkout@v4
 
@@ -52,3 +54,37 @@ jobs:
           gh release view derniere-version >/dev/null 2>&1 || gh release create derniere-version --title "Métré AR – dernière version" --notes "$NOTES" --latest
           gh release edit derniere-version --notes "$NOTES"
           gh release upload derniere-version MetreAR.ipa --clobber
+
+      # ---------- TestFlight (signature et envoi à Apple) ----------
+      - name: Envoyer vers TestFlight
+        if: github.ref == 'refs/heads/main' && env.ASC_KEY_ID != ''
+        env:
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+        run: |
+          KEY="$RUNNER_TEMP/AuthKey_${ASC_KEY_ID}.p8"
+          printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+          BUILD=$((GITHUB_RUN_NUMBER + 100))
+          xcodebuild -project MetreAR.xcodeproj -scheme MetreAR -configuration Release \
+            -destination 'generic/platform=iOS' -archivePath "$RUNNER_TEMP/MetreAR.xcarchive" \
+            CURRENT_PROJECT_VERSION=$BUILD archive "${AUTH[@]}"
+          cat > "$RUNNER_TEMP/export.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>destination</key><string>upload</string>
+            <key>teamID</key><string>8SULGV3RJN</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>manageAppVersionAndBuildNumber</key><false/>
+          </dict></plist>
+          PLIST
+          xcodebuild -exportArchive -archivePath "$RUNNER_TEMP/MetreAR.xcarchive" \
+            -exportOptionsPlist "$RUNNER_TEMP/export.plist" -exportPath "$RUNNER_TEMP/export" "${AUTH[@]}"
+          echo "Version $BUILD envoyée à App Store Connect. Elle apparaîtra dans TestFlight après le traitement d'Apple."
+          rm -f "$KEY"
+
+      - name: Secrets TestFlight absents
+        if: env.ASC_KEY_ID == ''
+        run: echo "::warning::Secrets ASC_KEY_ID / ASC_ISSUER_ID / ASC_KEY_P8 absents. Envoi TestFlight sauté."

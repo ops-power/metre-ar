@@ -14,7 +14,11 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.opspower.metrear
+        DEVELOPMENT_TEAM: 8SULGV3RJN
+        CODE_SIGN_STYLE: Automatic
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
         INFOPLIST_KEY_CFBundleDisplayName: "Métré AR"
         INFOPLIST_KEY_NSCameraUsageDescription: "La caméra sert à poser les points de mesure."
         INFOPLIST_KEY_UILaunchScreen_Generation: YES
