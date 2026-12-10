@@ -8,7 +8,16 @@ set -euo pipefail
 BUILD="${BUILD:-$(date -u +%Y%m%d.%H%M)}"
 TMP="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 KEY="$TMP/AuthKey_${ASC_KEY_ID}.p8"
-printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+# Reconstruit la clé au format PEM, même si les retours à la ligne ont été perdus au collage
+BODY=$(printf '%s' "$ASC_KEY_P8" | tr -d '\r' \
+  | sed -e 's/-----BEGIN PRIVATE KEY-----//g' -e 's/-----END PRIVATE KEY-----//g' -e 's/\\n//g' | tr -d ' \n\t"')
+{ echo "-----BEGIN PRIVATE KEY-----"; printf '%s\n' "$BODY" | fold -w 64; echo "-----END PRIVATE KEY-----"; } > "$KEY"
+if ! printf '%s' "$BODY" | base64 -D > /dev/null 2>&1 && ! printf '%s' "$BODY" | base64 -d > /dev/null 2>&1; then
+  echo "ERREUR : ASC_KEY_P8 ne contient pas une clé .p8 valide (${#BODY} caractères après nettoyage)."
+  echo "Recollez tout le contenu du fichier AuthKey_XXXX.p8 ouvert dans le Bloc-notes."
+  exit 1
+fi
+echo "Clé .p8 lue (${#BODY} caractères, une clé Apple en fait environ 180 à 200)."
 trap 'rm -f "$KEY"' EXIT
 LOG="$TMP/xcodebuild.log"
 # En cas d'échec : afficher clairement les lignes d'erreur à la fin du journal
