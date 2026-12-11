@@ -67,11 +67,22 @@ struct ContentView: View {
 
     private var bottomBar: some View {
         VStack(spacing: 12) {
+            if model.mode == .scan && model.basePoints.count >= 3 {
+                Button { model.computeScan() } label: {
+                    Label(model.computing ? "Calcul…" : (model.scan == nil ? "Calculer le volume" : "Recalculer"),
+                          systemImage: "cube.transparent")
+                        .font(.headline)
+                        .padding(.horizontal, 20).padding(.vertical, 12)
+                        .background(jaune, in: Capsule())
+                        .foregroundStyle(.black)
+                }
+                .disabled(model.computing || !model.hasLiDAR)
+            }
             Button { showResults = true } label: {
                 HStack(spacing: 0) {
                     stat("Aire", model.area > 0 ? Fmt.area(model.area, imperial: model.imperial) : "–")
                     stat("Périmètre", model.perimeter > 0 ? Fmt.len(model.perimeter, imperial: model.imperial) : "–")
-                    stat("Prof.", model.depth.map { Fmt.len($0, imperial: model.imperial) } ?? "–")
+                    stat(model.mode == .scan ? "H. moy." : "Prof.", model.depth.map { Fmt.len($0, imperial: model.imperial) } ?? "–")
                     stat("Volume", model.volume.map { Fmt.vol($0, imperial: model.imperial) } ?? "–")
                 }
                 .padding(.vertical, 10)
@@ -149,11 +160,29 @@ struct ResultsView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("Mesures") {
-                    row("Points du contour", "\(model.contour.count)")
+                Section(model.mode == .scan ? "Base du tas" : "Mesures") {
+                    row("Points", "\(model.mode == .scan ? model.basePoints.count : model.contour.count)")
                     row("Périmètre", Fmt.len(model.perimeter, imperial: model.imperial))
                     row("Aire (en plan)", Fmt.area(model.area, imperial: model.imperial))
                 }
+                if model.mode == .scan {
+                    Section {
+                        if let s = model.scan {
+                            row("Hauteur maximale", Fmt.len(s.maxHeight, imperial: model.imperial))
+                            row("Hauteur moyenne", model.depth.map { Fmt.len($0, imperial: model.imperial) } ?? "–")
+                            row("Couverture du scan", "\(Int((s.coverage * 100).rounded())) %")
+                            if s.coverage < 0.6 {
+                                Text("Scan incomplet : faites un autre tour du tas en visant le dessus, puis Recalculer.")
+                                    .foregroundStyle(.orange)
+                            }
+                        } else {
+                            Text("Posez la base, tournez autour du tas, puis touchez « Calculer le volume ».")
+                                .foregroundStyle(.secondary)
+                        }
+                        Button(model.computing ? "Calcul…" : "Calculer le volume") { model.computeScan() }
+                            .disabled(model.basePoints.count < 3 || model.computing)
+                    } header: { Text("Scan LiDAR") }
+                } else {
                 Section {
                     Toggle("Entrer la profondeur à la main", isOn: $model.manualDepthOn)
                     if model.manualDepthOn {
@@ -170,14 +199,20 @@ struct ResultsView: View {
                     }
                     row("Profondeur moyenne", model.depth.map { Fmt.len($0, imperial: model.imperial) } ?? "–")
                 } header: { Text("Profondeur") }
+                }
 
                 Section("Quantités") {
                     row("Volume", model.volume.map { "\(Fmt.vol($0, imperial: model.imperial)) · \(Fmt.yd3($0))" } ?? "–")
                     Stepper("Pertes / foisonnement : \(Int(model.wastePct)) %", value: $model.wastePct, in: 0...50, step: 5)
                     Picker("Matériau", selection: $model.materialID) {
-                        ForEach(materials) { m in
-                            Text(m.density > 0 ? "\(m.name) (≈ \(Fmt.num(m.density, 1)) t/m³)" : m.name).tag(m.id)
-                        }
+                        ForEach(materials) { m in Text(m.name).tag(m.id) }
+                    }
+                    Picker("Humidité", selection: $model.humidity) {
+                        ForEach(humidityLevels.indices, id: \.self) { Text(humidityLevels[$0]).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    if model.material.density(model.humidity) > 0 {
+                        row("Masse volumique", "≈ \(Fmt.num(model.material.density(model.humidity), 2)) t/m³")
                     }
                     row("À commander", model.orderVolume.map { "\(Fmt.num($0)) m³ · \(Fmt.yd3($0))" } ?? "–")
                     if let t = model.tonnes { row("Poids approx.", "\(Fmt.num(t, 1)) t") }
@@ -205,7 +240,9 @@ struct ResultsView: View {
         let item = SavedMeasure(
             name: name.trimmingCharacters(in: .whitespaces).isEmpty ? "Section \(store.items.count + 1)" : name,
             date: .now, area: model.area, perimeter: model.perimeter, depth: d,
-            volume: v, order: o, material: model.material.name, tonnes: model.tonnes ?? 0)
+            volume: v, order: o,
+            material: model.material.id == 0 ? model.material.name
+                : "\(model.material.name), humidité \(humidityLevels[model.humidity].lowercased())", tonnes: model.tonnes ?? 0)
         model.snapshot { img in
             var it = item
             it.photo = img.flatMap { store.savePhoto($0) }

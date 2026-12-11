@@ -64,4 +64,65 @@ final class CalculsTests: XCTestCase {
         XCTAssertEqual(Fmt.len(4, imperial: false), "4 m")
         XCTAssertEqual(Fmt.num(3.6), "3,6")
     }
+
+    // MARK: Scan d'un tas
+
+    private let carre: [SIMD3<Float>] = [[-1.5, 0, -1.5], [1.5, 0, -1.5], [1.5, 0, 1.5], [-1.5, 0, 1.5]]
+
+    /// Sol plat : deux grands triangles à la hauteur y, couvrant tout le carré de base.
+    private func sol(_ y: Float = 0) -> [SIMD3<Float>] {
+        [[-2, y, -2], [2, y, -2], [2, y, 2], [-2, y, -2], [2, y, 2], [-2, y, 2]]
+    }
+
+    /// Cône de rayon r et hauteur h posé sur le sol, en triangles (éventail depuis le sommet).
+    private func cone(r: Float, h: Float, n: Int = 128) -> [SIMD3<Float>] {
+        var t: [SIMD3<Float>] = []
+        for i in 0..<n {
+            let a0 = Float(i) / Float(n) * 2 * .pi, a1 = Float(i + 1) / Float(n) * 2 * .pi
+            t += [[0, h, 0], [r * cos(a0), 0, r * sin(a0)], [r * cos(a1), 0, r * sin(a1)]]
+        }
+        return t
+    }
+
+    func testTasConique() {
+        // Volume exact d'un cône : π·r²·h/3 = π/3 ≈ 1,0472 m³ pour r = 1 m, h = 1 m
+        let r = Calc.stockpile(triangles: sol() + cone(r: 1, h: 1), base: carre, cell: 0.02)!
+        XCTAssertEqual(r.volume, Double.pi / 3, accuracy: Double.pi / 3 * 0.02)
+        XCTAssertEqual(r.maxHeight, 1, accuracy: 0.03)
+        XCTAssertEqual(r.baseArea, 9, accuracy: 0.05)
+        XCTAssertEqual(r.coverage, 1, accuracy: 0.001)
+    }
+
+    func testTasSurTerrainEnPente() {
+        // Même cône, mais tout incliné : sol y = 0,1·x. Le volume ne doit pas changer.
+        func incline(_ p: [SIMD3<Float>]) -> [SIMD3<Float>] { p.map { [$0.x, $0.y + 0.1 * $0.x, $0.z] } }
+        let r = Calc.stockpile(triangles: incline(sol() + cone(r: 1, h: 1)), base: incline(carre), cell: 0.02)!
+        XCTAssertEqual(r.volume, Double.pi / 3, accuracy: Double.pi / 3 * 0.03)
+    }
+
+    func testBoiteAvecTrouDeScan() {
+        // Dessus plat à 0,5 m sur 1 × 1 m, sans le sol autour : seules les cases sous la boîte sont scannées,
+        // le reste est comblé par les voisins. On vérifie surtout que le calcul ne plante pas et signale la couverture.
+        let top: [SIMD3<Float>] = [[-0.5, 0.5, -0.5], [0.5, 0.5, -0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, -0.5], [0.5, 0.5, 0.5], [-0.5, 0.5, 0.5]]
+        let r = Calc.stockpile(triangles: sol() + top, base: carre, cell: 0.05)!
+        XCTAssertEqual(r.volume, 0.5, accuracy: 0.03)
+        let seul = Calc.stockpile(triangles: top, base: carre, cell: 0.05)!
+        XCTAssertLessThan(seul.coverage, 0.2)
+    }
+
+    func testPlanDuSol() {
+        let p: [SIMD3<Float>] = [[0, 1, 0], [2, 1.2, 0], [0, 1.4, 2], [2, 1.6, 2]] // y = 1 + 0,1x + 0,2z
+        let g = Calc.groundPlane(p)
+        XCTAssertEqual(g.a, 0.1, accuracy: 1e-4)
+        XCTAssertEqual(g.b, 0.2, accuracy: 1e-4)
+        XCTAssertEqual(g.c, 1.0, accuracy: 1e-4)
+    }
+
+    func testMasseVolumiqueSelonHumidite() {
+        let terre = materials[4]
+        XCTAssertEqual(terre.density(0), 1.3)
+        XCTAssertEqual(terre.density(3), 1.9)
+        XCTAssertEqual(terre.density(9), 1.9) // valeur hors plage bornée
+        XCTAssertEqual(humidityLevels.count, terre.densities.count)
+    }
 }

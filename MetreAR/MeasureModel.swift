@@ -6,6 +6,7 @@ import Combine
 enum MeasureMode: String, CaseIterable, Identifiable {
     case contour = "Contour"
     case depth = "Profondeur"
+    case scan = "Scan tas"
     var id: String { rawValue }
 }
 
@@ -19,16 +20,20 @@ struct ScreenLabel: Identifiable {
 @MainActor
 final class MeasureModel: ObservableObject {
     // Points posés
-    @Published var mode: MeasureMode = .contour
+    @Published var mode: MeasureMode = .contour { didSet { applyMode() } }
     @Published private(set) var contour: [SIMD3<Float>] = []
     @Published private(set) var depthPoints: [SIMD3<Float>] = []
+    @Published private(set) var basePoints: [SIMD3<Float>] = []   // base du tas (mode scan)
+    @Published private(set) var scan: StockpileResult?
+    @Published private(set) var computing = false
 
     // Réglages
     @Published var imperial = false
     @Published var manualDepthOn = false
     @Published var manualDepthText = ""
     @Published var wastePct: Double = 10
-    @Published var materialID = 1
+    @Published var materialID = 4
+    @Published var humidity = 1   // 0 faible, 1 moyenne, 2 élevée, 3 très élevée
 
     // Affichage
     @Published var labels: [ScreenLabel] = []
@@ -44,8 +49,9 @@ final class MeasureModel: ObservableObject {
 
     // MARK: Résultats
 
-    var area: Double { Calc.area(contour) }
-    var perimeter: Double { Calc.perimeter(contour) }
+    var hasLiDAR: Bool { ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) }
+    var area: Double { mode == .scan ? Calc.area(basePoints) : Calc.area(contour) }
+    var perimeter: Double { mode == .scan ? Calc.perimeter(basePoints) : Calc.perimeter(contour) }
     var refY: Float? { Calc.meanHeight(contour) }
 
     /// Profondeur de chaque point de fond, mesurée à la verticale sous le niveau moyen du contour.
@@ -57,12 +63,17 @@ final class MeasureModel: ObservableObject {
     }
 
     var depth: Double? {
+        if mode == .scan {
+            guard let s = scan, s.baseArea > 0 else { return nil }
+            return s.volume / s.baseArea // hauteur moyenne du tas
+        }
         if manualDepthOn { return manualDepth }
         let r = depthReadings
         return r.isEmpty ? nil : r.reduce(0, +) / Double(r.count)
     }
 
     var volume: Double? {
+        if mode == .scan { return scan?.volume }
         guard area > 0, let d = depth else { return nil }
         return area * d
     }
@@ -70,8 +81,9 @@ final class MeasureModel: ObservableObject {
     var orderVolume: Double? { volume.map { $0 * (1 + wastePct / 100) } }
     var material: Material { materials[materialID] }
     var tonnes: Double? {
-        guard let o = orderVolume, material.density > 0 else { return nil }
-        return o * material.density
+        let d = material.density(humidity)
+        guard let o = orderVolume, d > 0 else { return nil }
+        return o * d
     }
 
     var instruction: String {
@@ -84,6 +96,12 @@ final class MeasureModel: ObservableObject {
             return contour.isEmpty
                 ? "Posez d'abord le contour : il sert de niveau de référence."
                 : "Visez le fond et appuyez sur +. Plusieurs points = profondeur moyenne."
+        case .scan:
+            if !hasLiDAR { return "Le scan demande un iPhone Pro (capteur LiDAR)." }
+            if basePoints.count < 3 { return "1. Posez des points au sol tout autour de la base du tas." }
+            if computing { return "Calcul du volume…" }
+            if scan == nil { return "2. Tournez lentement autour du tas (1 à 2 m) en visant le dessus, puis Calculer." }
+            return "Volume calculé. Faites un autre tour puis Calculer pour affiner."
         }
     }
 
@@ -99,20 +117,75 @@ final class MeasureModel: ObservableObject {
     func addPoint() {
         guard let p = target else { return }
         if mode == .depth && contour.isEmpty { return }
-        if mode == .contour { contour.append(p) } else { depthPoints.append(p) }
+        switch mode {
+        case .contour: contour.append(p)
+        case .depth: depthPoints.append(p)
+        case .scan: basePoints.append(p); scan = nil
+        }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         rebuild()
     }
 
     func undo() {
-        if mode == .contour { _ = contour.popLast() } else { _ = depthPoints.popLast() }
+        switch mode {
+        case .contour: _ = contour.popLast()
+        case .depth: _ = depthPoints.popLast()
+        case .scan: _ = basePoints.popLast(); scan = nil
+        }
         rebuild()
     }
 
     func reset() {
         contour = []
         depthPoints = []
+        basePoints = []
+        scan = nil
         rebuild()
+    }
+
+    /// Affiche le maillage 3D du LiDAR seulement en mode scan.
+    private func applyMode() {
+        arView?.debugOptions = mode == .scan ? [.showSceneUnderstanding] : []
+    }
+
+    /// Lit le maillage LiDAR accumulé pendant le tour du tas, puis calcule le volume hors du fil principal.
+    func computeScan() {
+        guard basePoints.count >= 3, !computing, let frame = arView?.session.currentFrame else { return }
+        computing = true
+        var tris: [SIMD3<Float>] = []
+        for case let m as ARMeshAnchor in frame.anchors {
+            let g = m.geometry, T = m.transform
+            let vs = g.vertices, fs = g.faces
+            var verts = [SIMD3<Float>]()
+            verts.reserveCapacity(vs.count)
+            let vp = vs.buffer.contents()
+            for i in 0..<vs.count {
+                let f = vp.advanced(by: vs.offset + vs.stride * i).assumingMemoryBound(to: Float.self)
+                let w = T * SIMD4<Float>(f[0], f[1], f[2], 1)
+                verts.append(SIMD3(w.x, w.y, w.z))
+            }
+            let ip = fs.buffer.contents()
+            let per = fs.indexCountPerPrimitive
+            tris.reserveCapacity(tris.count + fs.count * 3)
+            for face in 0..<fs.count {
+                for c in 0..<3 {
+                    let o = (face * per + c) * fs.bytesPerIndex
+                    let idx = fs.bytesPerIndex == 4
+                        ? Int(ip.load(fromByteOffset: o, as: UInt32.self))
+                        : Int(ip.load(fromByteOffset: o, as: UInt16.self))
+                    if idx < verts.count { tris.append(verts[idx]) }
+                }
+            }
+        }
+        let base = basePoints
+        Task.detached(priority: .userInitiated) { [weak self] in
+            let r = Calc.stockpile(triangles: tris, base: base)
+            await MainActor.run {
+                self?.scan = r
+                self?.computing = false
+                UINotificationFeedbackGenerator().notificationOccurred(r == nil ? .error : .success)
+            }
+        }
     }
 
     func snapshot(_ done: @escaping @MainActor (UIImage?) -> Void) {
@@ -180,6 +253,13 @@ final class MeasureModel: ObservableObject {
                 add("c\(i)", (a + b) / 2, Fmt.len(Calc.distance(a, b), imperial: imperial), jaune)
             }
         }
+        let nb = basePoints.count
+        if nb >= 2 {
+            for i in 0..<(nb >= 3 ? nb : nb - 1) {
+                let a = basePoints[i], b = basePoints[(i + 1) % nb]
+                add("b\(i)", (a + b) / 2, Fmt.len(Calc.distance(a, b), imperial: imperial), .orange)
+            }
+        }
         if let r = refY {
             for (i, p) in depthPoints.enumerated() {
                 let top = SIMD3(p.x, r, p.z)
@@ -190,7 +270,9 @@ final class MeasureModel: ObservableObject {
 
         var live: String?
         if let t = target {
-            if mode == .contour, let last = contour.last {
+            if mode == .scan, let last = basePoints.last {
+                live = Fmt.len(Calc.distance(last, t), imperial: imperial)
+            } else if mode == .contour, let last = contour.last {
                 live = Fmt.len(Calc.distance(last, t), imperial: imperial)
             } else if mode == .depth, let r = refY {
                 live = "Prof. " + Fmt.len(Double(abs(r - t.y)), imperial: imperial)
@@ -211,6 +293,12 @@ final class MeasureModel: ObservableObject {
         if contour.count >= 3, let last = contour.last {
             root.addChild(line(last, contour[0], y.withAlphaComponent(0.6)))
         }
+        let o = UIColor.systemOrange
+        for p in basePoints { root.addChild(sphere(p, o)) }
+        if basePoints.count >= 2 {
+            for i in 0..<(basePoints.count - 1) { root.addChild(line(basePoints[i], basePoints[i + 1], o)) }
+        }
+        if basePoints.count >= 3, let last = basePoints.last { root.addChild(line(last, basePoints[0], o.withAlphaComponent(0.6))) }
         if let r = refY {
             for p in depthPoints {
                 root.addChild(sphere(p, .systemCyan))

@@ -52,18 +52,24 @@ enum U {
 struct Material: Identifiable, Hashable {
     let id: Int
     let name: String
-    let density: Double // t/m³, valeurs moyennes à confirmer avec le fournisseur
+    /// Masse volumique en vrac (t/m³) selon l'humidité : faible, moyenne, élevée, très élevée.
+    /// Valeurs moyennes approximatives, à confirmer avec le fournisseur ou un billet de pesée.
+    let densities: [Double]
+    func density(_ humidity: Int) -> Double { densities[min(max(humidity, 0), densities.count - 1)] }
 }
 
+let humidityLevels = ["Faible", "Moyenne", "Élevée", "Très élevée"]
+
 let materials: [Material] = [
-    Material(id: 0, name: "Aucun", density: 0),
-    Material(id: 1, name: "Béton", density: 2.4),
-    Material(id: 2, name: "Gravier / pierre concassée", density: 1.6),
-    Material(id: 3, name: "Sable", density: 1.6),
-    Material(id: 4, name: "Terre / remblai", density: 1.5),
-    Material(id: 5, name: "Terre végétale", density: 1.2),
-    Material(id: 6, name: "Asphalte", density: 2.3),
-    Material(id: 7, name: "Paillis", density: 0.4),
+    Material(id: 0, name: "Aucun", densities: [0, 0, 0, 0]),
+    Material(id: 1, name: "Béton (frais)", densities: [2.4, 2.4, 2.4, 2.4]),
+    Material(id: 2, name: "Gravier / pierre concassée", densities: [1.5, 1.6, 1.7, 1.8]),
+    Material(id: 3, name: "Sable", densities: [1.45, 1.6, 1.8, 1.95]),
+    Material(id: 4, name: "Terre / remblai", densities: [1.3, 1.5, 1.7, 1.9]),
+    Material(id: 5, name: "Terre végétale", densities: [1.0, 1.2, 1.4, 1.6]),
+    Material(id: 6, name: "Argile", densities: [1.4, 1.6, 1.8, 2.0]),
+    Material(id: 7, name: "Asphalte", densities: [2.3, 2.3, 2.3, 2.3]),
+    Material(id: 8, name: "Paillis", densities: [0.3, 0.4, 0.55, 0.7]),
 ]
 
 enum Fmt {
@@ -92,4 +98,140 @@ enum Fmt {
     }
 
     static func yd3(_ v: Double) -> String { "\(num(v / U.yd3)) vg³" }
+}
+
+// MARK: - Scan d'un tas (maillage LiDAR)
+
+struct StockpileResult: Equatable {
+    let volume: Double      // m³ au-dessus du sol, dans le contour de base
+    let baseArea: Double    // m²
+    let maxHeight: Double   // m
+    let coverage: Double    // part du contour couverte par le maillage (0 à 1)
+}
+
+extension Calc {
+    /// Plan du sol y = a·x + b·z + c ajusté aux points de base (moindres carrés).
+    /// Gère un terrain en pente. Repli sur la hauteur moyenne si les points sont alignés.
+    static func groundPlane(_ p: [SIMD3<Float>]) -> (a: Double, b: Double, c: Double) {
+        guard !p.isEmpty else { return (0, 0, 0) }
+        let n = Double(p.count)
+        // Coordonnées centrées pour un calcul stable
+        let mx = p.map { Double($0.x) }.reduce(0, +) / n
+        let mz = p.map { Double($0.z) }.reduce(0, +) / n
+        let my = p.map { Double($0.y) }.reduce(0, +) / n
+        var sxx = 0.0, szz = 0.0, sxz = 0.0, sxy = 0.0, szy = 0.0
+        for v in p {
+            let x = Double(v.x) - mx, z = Double(v.z) - mz, y = Double(v.y) - my
+            sxx += x * x; szz += z * z; sxz += x * z; sxy += x * y; szy += z * y
+        }
+        let d = sxx * szz - sxz * sxz
+        guard p.count >= 3, d > 1e-6 * max(sxx * szz, 1e-12) else { return (0, 0, my) }
+        let a = (sxy * szz - szy * sxz) / d
+        let b = (szy * sxx - sxy * sxz) / d
+        return (a, b, my - a * mx - b * mz)
+    }
+
+    /// Point (x, z) à l'intérieur du polygone formé par les points (vue en plan).
+    static func inside(_ x: Double, _ z: Double, _ poly: [SIMD3<Float>]) -> Bool {
+        var c = false
+        var j = poly.count - 1
+        for i in 0..<poly.count {
+            let xi = Double(poly[i].x), zi = Double(poly[i].z)
+            let xj = Double(poly[j].x), zj = Double(poly[j].z)
+            if (zi > z) != (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi { c.toggle() }
+            j = i
+        }
+        return c
+    }
+
+    /// Volume d'un tas : le maillage (triangles, 3 sommets à la suite) est projeté sur une grille
+    /// au sol ; chaque case garde la hauteur la plus haute au-dessus du plan du sol.
+    /// Les trous du scan sont comblés par la moyenne des cases voisines.
+    static func stockpile(triangles: [SIMD3<Float>], base: [SIMD3<Float>], cell: Double = 0.05) -> StockpileResult? {
+        guard base.count >= 3, cell > 0 else { return nil }
+        let g = groundPlane(base)
+        let xs = base.map { Double($0.x) }, zs = base.map { Double($0.z) }
+        guard let x0 = xs.min(), let x1 = xs.max(), let z0 = zs.min(), let z1 = zs.max() else { return nil }
+        let nx = max(1, Int(ceil((x1 - x0) / cell))), nz = max(1, Int(ceil((z1 - z0) / cell)))
+        guard nx * nz <= 4_000_000 else { return nil } // environ 100 m × 100 m à 5 cm
+
+        var inPoly = [Bool](repeating: false, count: nx * nz)
+        for i in 0..<nx {
+            for k in 0..<nz {
+                inPoly[i * nz + k] = inside(x0 + (Double(i) + 0.5) * cell, z0 + (Double(k) + 0.5) * cell, base)
+            }
+        }
+        var h = [Double](repeating: -.infinity, count: nx * nz)
+        func ground(_ x: Double, _ z: Double) -> Double { g.a * x + g.b * z + g.c }
+        func put(_ x: Double, _ y: Double, _ z: Double) {
+            let i = Int((x - x0) / cell), k = Int((z - z0) / cell)
+            guard i >= 0, i < nx, k >= 0, k < nz, inPoly[i * nz + k] else { return }
+            h[i * nz + k] = max(h[i * nz + k], y - ground(x, z))
+        }
+
+        var t = 0
+        while t + 2 < triangles.count {
+            let p0 = SIMD3<Double>(triangles[t]), p1 = SIMD3<Double>(triangles[t + 1]), p2 = SIMD3<Double>(triangles[t + 2])
+            t += 3
+            let minX = min(p0.x, p1.x, p2.x), maxX = max(p0.x, p1.x, p2.x)
+            let minZ = min(p0.z, p1.z, p2.z), maxZ = max(p0.z, p1.z, p2.z)
+            if maxX < x0 || minX > x1 || maxZ < z0 || minZ > z1 { continue }
+            // Les sommets comptent toujours (petits triangles plus petits qu'une case)
+            put(p0.x, p0.y, p0.z); put(p1.x, p1.y, p1.z); put(p2.x, p2.y, p2.z)
+            let d = (p1.z - p2.z) * (p0.x - p2.x) + (p2.x - p1.x) * (p0.z - p2.z)
+            guard abs(d) > 1e-12 else { continue } // triangle vertical
+            let i0 = max(0, Int(floor((minX - x0) / cell))), i1 = min(nx - 1, Int(floor((maxX - x0) / cell)))
+            let k0 = max(0, Int(floor((minZ - z0) / cell))), k1 = min(nz - 1, Int(floor((maxZ - z0) / cell)))
+            guard i0 <= i1, k0 <= k1 else { continue }
+            for i in i0...i1 {
+                let x = x0 + (Double(i) + 0.5) * cell
+                for k in k0...k1 {
+                    let idx = i * nz + k
+                    guard inPoly[idx] else { continue }
+                    let z = z0 + (Double(k) + 0.5) * cell
+                    let l0 = ((p1.z - p2.z) * (x - p2.x) + (p2.x - p1.x) * (z - p2.z)) / d
+                    let l1 = ((p2.z - p0.z) * (x - p2.x) + (p0.x - p2.x) * (z - p2.z)) / d
+                    let l2 = 1 - l0 - l1
+                    if l0 < -1e-9 || l1 < -1e-9 || l2 < -1e-9 { continue }
+                    h[idx] = max(h[idx], l0 * p0.y + l1 * p1.y + l2 * p2.y - ground(x, z))
+                }
+            }
+        }
+
+        let total = inPoly.filter { $0 }.count
+        guard total > 0 else { return nil }
+        var filled = 0
+        for i in h.indices where inPoly[i] && h[i].isFinite { filled += 1 }
+
+        // Combler les trous avec la moyenne des voisins
+        for _ in 0..<60 {
+            var next = h
+            var changed = false
+            for i in 0..<nx {
+                for k in 0..<nz {
+                    let idx = i * nz + k
+                    guard inPoly[idx], !h[idx].isFinite else { continue }
+                    var s = 0.0, c = 0.0
+                    for (di, dk) in [(-1, 0), (1, 0), (0, -1), (0, 1)] {
+                        let a = i + di, b = k + dk
+                        guard a >= 0, a < nx, b >= 0, b < nz else { continue }
+                        let v = h[a * nz + b]
+                        if v.isFinite { s += v; c += 1 }
+                    }
+                    if c > 0 { next[idx] = s / c; changed = true }
+                }
+            }
+            h = next
+            if !changed { break }
+        }
+
+        var vol = 0.0, maxH = 0.0
+        for i in h.indices where inPoly[i] {
+            let v = h[i].isFinite ? min(max(h[i], 0), 20) : 0
+            vol += v
+            maxH = max(maxH, v)
+        }
+        return StockpileResult(volume: vol * cell * cell, baseArea: Double(total) * cell * cell,
+                               maxHeight: maxH, coverage: Double(filled) / Double(total))
+    }
 }
