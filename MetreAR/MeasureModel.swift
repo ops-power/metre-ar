@@ -6,8 +6,29 @@ import Combine
 enum MeasureMode: String, CaseIterable, Identifiable {
     case contour = "Contour"
     case depth = "Profondeur"
+    case height = "Hauteur"
     case scan = "Scan tas"
     var id: String { rawValue }
+}
+
+/// Ce que l'utilisateur a choisi avec le bouton + d'un projet. Détermine ce qui est activé.
+enum MeasureTask: String, Identifiable {
+    case surface, height, scan
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .surface: return "Surface et profondeur"
+        case .height: return "Hauteurs"
+        case .scan: return "Scanner un tas"
+        }
+    }
+    var modes: [MeasureMode] {
+        switch self {
+        case .surface: return [.contour, .depth]
+        case .height: return [.height]
+        case .scan: return [.scan]
+        }
+    }
 }
 
 struct ScreenLabel: Identifiable {
@@ -20,10 +41,12 @@ struct ScreenLabel: Identifiable {
 @MainActor
 final class MeasureModel: ObservableObject {
     // Points posés
-    @Published var mode: MeasureMode = .contour { didSet { applyMode() } }
+    let task: MeasureTask
+    @Published var mode: MeasureMode { didSet { applyMode() } }
     @Published private(set) var contour: [SIMD3<Float>] = []
     @Published private(set) var depthPoints: [SIMD3<Float>] = []
     @Published private(set) var basePoints: [SIMD3<Float>] = []   // base du tas (mode scan)
+    @Published private(set) var heightPoints: [SIMD3<Float>] = [] // paires bas/haut (mode hauteur)
     @Published private(set) var scan: StockpileResult?
     @Published private(set) var computing = false
 
@@ -41,6 +64,11 @@ final class MeasureModel: ObservableObject {
     @Published var hasTarget = false
     @Published var status = "Bougez lentement le téléphone vers le sol"
 
+    init(task: MeasureTask) {
+        self.task = task
+        self.mode = task.modes[0]
+    }
+
     weak var arView: ARView?
     let root = AnchorEntity(world: .zero)
     private var target: SIMD3<Float>?
@@ -53,6 +81,11 @@ final class MeasureModel: ObservableObject {
     var area: Double { mode == .scan ? Calc.area(basePoints) : Calc.area(contour) }
     var perimeter: Double { mode == .scan ? Calc.perimeter(basePoints) : Calc.perimeter(contour) }
     var refY: Float? { Calc.meanHeight(contour) }
+
+    /// Hauteur verticale de chaque paire de points (1-2, 3-4…).
+    var heightReadings: [Double] {
+        stride(from: 0, to: heightPoints.count - 1, by: 2).map { Double(abs(heightPoints[$0 + 1].y - heightPoints[$0].y)) }
+    }
 
     /// Profondeur de chaque point de fond, mesurée à la verticale sous le niveau moyen du contour.
     var depthReadings: [Double] { Calc.depths(contour: contour, bottoms: depthPoints) }
@@ -96,6 +129,10 @@ final class MeasureModel: ObservableObject {
             return contour.isEmpty
                 ? "Posez d'abord le contour : il sert de niveau de référence."
                 : "Visez le fond et appuyez sur +. Plusieurs points = profondeur moyenne."
+        case .height:
+            return heightPoints.count % 2 == 0
+                ? "Visez le bas (sol ou pied du mur) et appuyez sur +."
+                : "Visez le haut et appuyez sur +. La hauteur verticale s'affiche."
         case .scan:
             if !hasLiDAR { return "Le scan demande un iPhone Pro (capteur LiDAR)." }
             if basePoints.count < 3 { return "1. Posez des points au sol tout autour de la base du tas." }
@@ -107,8 +144,17 @@ final class MeasureModel: ObservableObject {
 
     // MARK: Actions
 
+    /// Arrête tout (caméra, suivi, LiDAR) quand on ferme l'écran de mesure.
+    func detach() {
+        sub?.cancel()
+        sub = nil
+        arView?.session.pause()
+        arView = nil
+    }
+
     func attach(_ v: ARView) {
         arView = v
+        applyMode()
         sub = v.scene.subscribe(to: SceneEvents.Update.self) { [weak self] _ in
             MainActor.assumeIsolated { self?.onFrame() }
         }
@@ -120,6 +166,7 @@ final class MeasureModel: ObservableObject {
         switch mode {
         case .contour: contour.append(p)
         case .depth: depthPoints.append(p)
+        case .height: heightPoints.append(p)
         case .scan: basePoints.append(p); scan = nil
         }
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
@@ -130,6 +177,7 @@ final class MeasureModel: ObservableObject {
         switch mode {
         case .contour: _ = contour.popLast()
         case .depth: _ = depthPoints.popLast()
+        case .height: _ = heightPoints.popLast()
         case .scan: _ = basePoints.popLast(); scan = nil
         }
         rebuild()
@@ -139,6 +187,7 @@ final class MeasureModel: ObservableObject {
         contour = []
         depthPoints = []
         basePoints = []
+        heightPoints = []
         scan = nil
         rebuild()
     }
@@ -200,6 +249,7 @@ final class MeasureModel: ObservableObject {
     private func onFrame() {
         guard let v = arView, v.bounds.width > 0 else { return }
         frame += 1
+        guard frame % 2 == 0 else { return } // 30 visées par seconde suffisent
 
         let c = CGPoint(x: v.bounds.midX, y: v.bounds.midY)
         if let r = v.raycast(from: c, allowing: .estimatedPlane, alignment: .any).first {
@@ -211,9 +261,9 @@ final class MeasureModel: ObservableObject {
         let has = target != nil
         if has != hasTarget { hasTarget = has }
 
-        guard frame % 3 == 0 else { return }
+        guard frame % 6 == 0 else { return } // cotes à l'écran : 10 fois par seconde
         updateLabels(v)
-        if frame % 15 == 0 { updateStatus(v) }
+        if frame % 30 == 0 { updateStatus(v) }
     }
 
     private func updateStatus(_ v: ARView) {
@@ -260,6 +310,10 @@ final class MeasureModel: ObservableObject {
                 add("b\(i)", (a + b) / 2, Fmt.len(Calc.distance(a, b), imperial: imperial), .orange)
             }
         }
+        for i in stride(from: 0, to: heightPoints.count - 1, by: 2) {
+            let a = heightPoints[i], b = heightPoints[i + 1]
+            add("h\(i)", (a + b) / 2, "H " + Fmt.len(Double(abs(b.y - a.y)), imperial: imperial), .green)
+        }
         if let r = refY {
             for (i, p) in depthPoints.enumerated() {
                 let top = SIMD3(p.x, r, p.z)
@@ -270,7 +324,9 @@ final class MeasureModel: ObservableObject {
 
         var live: String?
         if let t = target {
-            if mode == .scan, let last = basePoints.last {
+            if mode == .height, heightPoints.count % 2 == 1, let last = heightPoints.last {
+                live = "H " + Fmt.len(Double(abs(t.y - last.y)), imperial: imperial)
+            } else if mode == .scan, let last = basePoints.last {
                 live = Fmt.len(Calc.distance(last, t), imperial: imperial)
             } else if mode == .contour, let last = contour.last {
                 live = Fmt.len(Calc.distance(last, t), imperial: imperial)
@@ -292,6 +348,10 @@ final class MeasureModel: ObservableObject {
         }
         if contour.count >= 3, let last = contour.last {
             root.addChild(line(last, contour[0], y.withAlphaComponent(0.6)))
+        }
+        for (i, p) in heightPoints.enumerated() {
+            root.addChild(sphere(p, .systemGreen))
+            if i % 2 == 1 { root.addChild(line(heightPoints[i - 1], p, .systemGreen)) }
         }
         let o = UIColor.systemOrange
         for p in basePoints { root.addChild(sphere(p, o)) }
@@ -329,10 +389,17 @@ struct ARViewContainer: UIViewRepresentable {
 
     func makeUIView(context: Context) -> ARView {
         let v = ARView(frame: .zero, cameraMode: .ar, automaticallyConfigureSession: false)
+        v.renderOptions.insert([.disableMotionBlur, .disableDepthOfField, .disableHDR])
         let cfg = ARWorldTrackingConfiguration()
-        cfg.planeDetection = [.horizontal, .vertical]
-        if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) {
-            cfg.sceneReconstruction = .mesh // iPhone Pro avec LiDAR : détection plus rapide et plus précise
+        switch model.task {
+        case .scan:
+            // Seul le scan de tas utilise le maillage LiDAR (le plus gourmand)
+            cfg.planeDetection = [.horizontal]
+            if ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) { cfg.sceneReconstruction = .mesh }
+        case .surface:
+            cfg.planeDetection = [.horizontal]
+        case .height:
+            cfg.planeDetection = [.horizontal, .vertical]
         }
         v.session.run(cfg)
 
@@ -349,4 +416,8 @@ struct ARViewContainer: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: ARView, context: Context) {}
+
+    static func dismantleUIView(_ uiView: ARView, coordinator: ()) {
+        uiView.session.pause()
+    }
 }

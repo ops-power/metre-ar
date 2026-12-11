@@ -2,11 +2,20 @@ import SwiftUI
 
 let jaune = Color(red: 1, green: 0.83, blue: 0)
 
-struct ContentView: View {
-    @StateObject private var model = MeasureModel()
-    @StateObject private var store = ClientStore()
+/// Écran de mesure : ouvert depuis un projet pour une seule tâche, puis fermé.
+/// La caméra et la réalité augmentée ne tournent que pendant qu'il est affiché.
+struct MeasureView: View {
+    @StateObject private var model: MeasureModel
+    @ObservedObject var store: ClientStore
+    let projectID: UUID?
     @State private var showResults = false
-    @State private var showProject = false
+    @Environment(\.dismiss) private var dismiss
+
+    init(task: MeasureTask, store: ClientStore, projectID: UUID?) {
+        _model = StateObject(wrappedValue: MeasureModel(task: task))
+        _store = ObservedObject(wrappedValue: store)
+        self.projectID = projectID
+    }
 
     var body: some View {
         ZStack {
@@ -38,17 +47,35 @@ struct ContentView: View {
             }
             .padding()
         }
-        .sheet(isPresented: $showResults) { ResultsView(model: model, store: store) }
-        .sheet(isPresented: $showProject) { ClientsView(store: store) }
+        .onAppear { if let projectID { store.activeProjectID = projectID } }
+        .onDisappear { model.detach() }
+        .sheet(isPresented: $showResults) {
+            ResultsView(model: model, store: store, onSaved: { dismiss() })
+        }
     }
 
     private var topBar: some View {
         VStack(spacing: 8) {
-            HStack {
-                Picker("Mode", selection: $model.mode) {
-                    ForEach(MeasureMode.allCases) { Text($0.rawValue).tag($0) }
+            HStack(spacing: 10) {
+                Button { dismiss() } label: {
+                    Image(systemName: "xmark")
+                        .font(.headline)
+                        .frame(width: 40, height: 40)
+                        .background(.ultraThinMaterial, in: Circle())
                 }
-                .pickerStyle(.segmented)
+                .accessibilityLabel("Fermer la mesure")
+                if model.task.modes.count > 1 {
+                    Picker("Mode", selection: $model.mode) {
+                        ForEach(model.task.modes) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                } else {
+                    Text(model.task.title)
+                        .font(.headline)
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                    Spacer()
+                }
                 Picker("Unités", selection: $model.imperial) {
                     Text("m").tag(false)
                     Text("pi").tag(true)
@@ -80,10 +107,16 @@ struct ContentView: View {
             }
             Button { showResults = true } label: {
                 HStack(spacing: 0) {
+                    if model.mode == .height {
+                        stat("Hauteurs", "\(model.heightReadings.count)")
+                        stat("Dernière", model.heightReadings.last.map { Fmt.len($0, imperial: model.imperial) } ?? "–")
+                        stat("Max", model.heightReadings.max().map { Fmt.len($0, imperial: model.imperial) } ?? "–")
+                    } else {
                     stat("Aire", model.area > 0 ? Fmt.area(model.area, imperial: model.imperial) : "–")
                     stat("Périmètre", model.perimeter > 0 ? Fmt.len(model.perimeter, imperial: model.imperial) : "–")
                     stat(model.mode == .scan ? "H. moy." : "Prof.", model.depth.map { Fmt.len($0, imperial: model.imperial) } ?? "–")
                     stat("Volume", model.volume.map { Fmt.vol($0, imperial: model.imperial) } ?? "–")
+                    }
                 }
                 .padding(.vertical, 10)
                 .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
@@ -104,8 +137,12 @@ struct ContentView: View {
                 .disabled(!model.hasTarget)
                 .accessibilityLabel("Poser un point")
                 Spacer()
-                circleButton("list.bullet.rectangle", "Résultats") { showResults = true }
-                circleButton("person.2", "Clients et projets") { showProject = true }
+                Button { showResults = true } label: {
+                    Label("Terminer", systemImage: "checkmark")
+                        .font(.headline)
+                        .padding(.horizontal, 14).frame(height: 50)
+                        .background(.ultraThinMaterial, in: Capsule())
+                }
             }
         }
     }
@@ -154,12 +191,27 @@ struct Reticle: View {
 struct ResultsView: View {
     @ObservedObject var model: MeasureModel
     @ObservedObject var store: ClientStore
+    var onSaved: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
 
     var body: some View {
         NavigationStack {
             Form {
+                if model.mode == .height {
+                    Section("Hauteurs mesurées") {
+                        if model.heightReadings.isEmpty {
+                            Text("Posez deux points (bas puis haut) pour chaque hauteur.").foregroundStyle(.secondary)
+                        }
+                        ForEach(Array(model.heightReadings.enumerated()), id: \.offset) { i, h in
+                            row("Hauteur \(i + 1)", Fmt.len(h, imperial: model.imperial))
+                        }
+                        if model.heightReadings.count > 1 {
+                            row("Moyenne", Fmt.len(model.heightReadings.reduce(0, +) / Double(model.heightReadings.count), imperial: model.imperial))
+                            row("Maximum", Fmt.len(model.heightReadings.max() ?? 0, imperial: model.imperial))
+                        }
+                    }
+                } else {
                 Section(model.mode == .scan ? "Base du tas" : "Mesures") {
                     row("Points", "\(model.mode == .scan ? model.basePoints.count : model.contour.count)")
                     row("Périmètre", Fmt.len(model.perimeter, imperial: model.imperial))
@@ -217,6 +269,7 @@ struct ResultsView: View {
                     row("À commander", model.orderVolume.map { "\(Fmt.num($0)) m³ · \(Fmt.yd3($0))" } ?? "–")
                     if let t = model.tonnes { row("Poids approx.", "\(Fmt.num(t, 1)) t") }
                 }
+                }
 
                 Section {
                     Picker("Projet", selection: $store.activeProjectID) {
@@ -227,7 +280,7 @@ struct ResultsView: View {
                     }
                     TextField("Nom (ex. Fosse septique)", text: $name)
                     Button("Enregistrer dans le projet", action: save)
-                        .disabled(model.volume == nil)
+                        .disabled(model.mode == .height ? model.heightReadings.isEmpty : model.volume == nil)
                 } footer: {
                     Text("Enregistré dans le projet choisi, avec une photo et le contour pour le plan à l'échelle. Aire calculée à l'horizontale. Densités approximatives, à confirmer avec le fournisseur.")
                 }
@@ -241,7 +294,32 @@ struct ResultsView: View {
         HStack { Text(k); Spacer(); Text(v).monospacedDigit().foregroundStyle(.secondary) }
     }
 
+    private func finish(_ item: SavedMeasure) {
+        model.snapshot { img in
+            var it = item
+            it.photo = img.flatMap { store.savePhoto($0) }
+            store.add(it)
+            model.reset()
+            dismiss()
+            // Ferme aussi l'écran de mesure : la caméra s'arrête et on revient au projet
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { onSaved() }
+        }
+    }
+
     private func save() {
+        if model.mode == .height {
+            let h = model.heightReadings
+            guard !h.isEmpty else { return }
+            var item = SavedMeasure(
+                name: name.trimmingCharacters(in: .whitespaces).isEmpty ? "Hauteurs" : name,
+                date: .now, area: 0, perimeter: 0, depth: h.reduce(0, +) / Double(h.count),
+                volume: 0, order: 0, material: "Hauteurs", tonnes: 0)
+            item.kind = "hauteur"
+            item.maxHeight = h.max()
+            item.depthMarks = h.map { DepthMark(x: 0, z: 0, d: $0) }
+            finish(item)
+            return
+        }
         guard let v = model.volume, let d = model.depth, let o = model.orderVolume else { return }
         let count = (store.project(store.activeProjectID)?.project.measures.count ?? 0) + 1
         var item = SavedMeasure(
@@ -263,13 +341,6 @@ struct ResultsView: View {
                 DepthMark(x: Double($0.0.x - origin.x), z: Double($0.0.z - origin.z), d: $0.1)
             }
         }
-        let saved = item
-        model.snapshot { img in
-            var it = saved
-            it.photo = img.flatMap { store.savePhoto($0) }
-            store.add(it)
-            model.reset()
-            dismiss()
-        }
+        finish(item)
     }
 }

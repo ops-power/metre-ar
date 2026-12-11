@@ -128,7 +128,12 @@ struct PlanDrawing: View {
             // Cotes de chaque côté, décalées vers l'extérieur
             let cx = xs.reduce(0, +) / Double(xs.count), cz = zs.reduce(0, +) / Double(zs.count)
             let cnt = pts.count
-            for i in 0..<(cnt >= 3 ? cnt : cnt - 1) {
+            let detailed = cnt <= 16 // un cercle (48 points) n'affiche pas une cote par segment
+            if !detailed {
+                let dia = (maxX - minX + maxZ - minZ) / 2
+                label("⌀ \(Fmt.num(dia)) m", at: CGPoint(x: P(cx, cz).x, y: P(cx, maxZ).y + 14))
+            }
+            for i in 0..<(cnt >= 3 ? cnt : cnt - 1) where detailed {
                 let a = pts[i], b = pts[(i + 1) % cnt]
                 let len = hypot(b.x - a.x, b.z - a.z)
                 let mx = (a.x + b.x) / 2, mz = (a.z + b.z) / 2
@@ -138,7 +143,7 @@ struct PlanDrawing: View {
                 label("\(Fmt.num(len)) m", at: CGPoint(x: m.x + dx * 14, y: m.y + dz * 14))
             }
             // Sommets A, B, C…
-            for (i, p) in pts.enumerated() {
+            for (i, p) in pts.enumerated() where detailed {
                 let q = P(p.x, p.z)
                 ctx.fill(Path(ellipseIn: CGRect(x: q.x - 2.5, y: q.y - 2.5, width: 5, height: 5)), with: .color(.black))
                 var dx = p.x - cx, dz = p.z - cz

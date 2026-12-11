@@ -183,7 +183,12 @@ final class ClientStore: ObservableObject {
         save(client: c)
     }
 
-    func deleteMeasures(projectID: UUID, at offsets: IndexSet) {
+    func add(_ m: SavedMeasure, to projectID: UUID) {
+        guard let l = locate(projectID) else { add(m); return }
+        clients[l.c].projects[l.p].measures.append(m)
+    }
+
+        func deleteMeasures(projectID: UUID, at offsets: IndexSet) {
         guard let l = locate(projectID) else { return }
         offsets.map { clients[l.c].projects[l.p].measures[$0] }.forEach(removePhoto)
         clients[l.c].projects[l.p].measures.remove(atOffsets: offsets)

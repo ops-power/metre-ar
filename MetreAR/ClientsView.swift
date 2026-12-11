@@ -8,9 +8,9 @@ func mapsURL(_ address: String) -> URL? {
 
 struct ClientsView: View {
     @ObservedObject var store: ClientStore
-    @Environment(\.dismiss) private var dismiss
     @State private var query = ""
     @State private var editing: Client?
+    @State private var quickTask: MeasureTask?
 
     var body: some View {
         NavigationStack {
@@ -46,13 +46,42 @@ struct ClientsView: View {
                         prompt: "Nom, adresse, courriel, n° de projet…")
             .navigationTitle("Clients")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
+                ToolbarItem(placement: .topBarLeading) {
+                    AddMeasureMenu(compact: true, pick: { quickTask = $0 })
+                        .accessibilityLabel("Mesure rapide, sans projet")
+                }
                 ToolbarItem(placement: .primaryAction) {
                     Button { editing = Client(name: "") } label: { Image(systemName: "person.badge.plus") }
                         .accessibilityLabel("Nouveau client")
                 }
             }
             .sheet(item: $editing) { c in ClientForm(client: c) { store.save(client: $0) } }
+            .fullScreenCover(item: $quickTask) { MeasureView(task: $0, store: store, projectID: store.activeProjectID) }
+        }
+    }
+}
+
+/// Bouton + : choisir quoi mesurer. Rien n'est activé avant ce choix.
+struct AddMeasureMenu: View {
+    var compact = false
+    let pick: (MeasureTask) -> Void
+    var manual: (() -> Void)?
+
+    var body: some View {
+        Menu {
+            Button { pick(.surface) } label: { Label("Surface et profondeur", systemImage: "square.dashed") }
+            Button { pick(.height) } label: { Label("Hauteurs", systemImage: "arrow.up.and.down") }
+            Button { pick(.scan) } label: { Label("Scanner un tas (LiDAR)", systemImage: "cube.transparent") }
+            if let manual {
+                Divider()
+                Button { manual() } label: { Label("Saisie manuelle (sans caméra)", systemImage: "keyboard") }
+            }
+        } label: {
+            if compact {
+                Image(systemName: "ruler")
+            } else {
+                Label("Ajouter une mesure ou un volume", systemImage: "plus.circle.fill").font(.headline)
+            }
         }
     }
 }
@@ -262,6 +291,8 @@ struct ProjectDetailView: View {
     let projectID: UUID
     @State private var editing = false
     @State private var pdfURL: URL?
+    @State private var task: MeasureTask?
+    @State private var manualEntry = false
 
     var body: some View {
         if let r = store.project(projectID) {
@@ -283,6 +314,7 @@ struct ProjectDetailView: View {
                     }
                 }
                 Section("Mesures") {
+                    AddMeasureMenu(pick: { task = $0 }, manual: { manualEntry = true })
                     if p.measures.isEmpty {
                         Text("Aucune mesure. Activez ce projet, mesurez, puis « Enregistrer » dans Résultats.")
                             .foregroundStyle(.secondary)
@@ -320,6 +352,8 @@ struct ProjectDetailView: View {
                                    fileName: "Plans-\(p.number).pdf")
             }
             .sheet(isPresented: $editing) { ProjectEditForm(store: store, project: p) }
+            .sheet(isPresented: $manualEntry) { ManualMeasureForm(store: store, projectID: p.id) }
+            .fullScreenCover(item: $task) { MeasureView(task: $0, store: store, projectID: p.id) }
         } else {
             Text("Projet supprimé.").foregroundStyle(.secondary)
         }
@@ -339,11 +373,16 @@ struct MeasureRow: View {
                 Text(m.name).font(.headline)
                 Text("\(m.material) · \(m.date.formatted(date: .abbreviated, time: .shortened))")
                     .font(.caption).foregroundStyle(.secondary)
+                if m.kind == "hauteur" {
+                    Text((m.depthMarks ?? []).map { Fmt.len($0.d, imperial: false) }.joined(separator: " · "))
+                        .font(.subheadline).monospacedDigit()
+                } else {
                 Text("\(Fmt.num(m.area)) m² × \(Fmt.num(m.depth * 100, 1)) cm = \(Fmt.num(m.volume)) m³")
                     .font(.subheadline).monospacedDigit()
                 Text("Commande \(Fmt.num(m.order)) m³ · \(Fmt.yd3(m.order))" + (m.tonnes > 0 ? " · ≈ \(Fmt.num(m.tonnes, 1)) t" : ""))
                     .font(.caption.weight(.semibold)).monospacedDigit()
-                if m.outline != nil {
+                }
+                if m.outline?.isEmpty == false {
                     Label("Plan à l'échelle", systemImage: "square.dashed").font(.caption2).foregroundStyle(.blue)
                 }
             }
