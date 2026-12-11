@@ -235,3 +235,32 @@ extension Calc {
                                maxHeight: maxH, coverage: Double(filled) / Double(total))
     }
 }
+
+// MARK: - Plan à l'échelle
+
+enum PlanScale {
+    /// Échelles d'architecture courantes (1:N).
+    static let scales = [10, 20, 25, 50, 75, 100, 125, 200, 250, 500, 1000, 2000, 5000, 10000]
+
+    /// Points PDF (1/72 po) par mètre réel à l'échelle 1:N. 1 m réel = 1000/N mm sur papier.
+    static func pointsPerMeter(_ n: Int) -> Double { 1000.0 / Double(n) * 72.0 / 25.4 }
+
+    /// Plus grande échelle (le plus de détail) où un dessin de w × h mètres tient dans une zone de boxW × boxH points.
+    static func best(width w: Double, height h: Double, boxW: Double, boxH: Double) -> Int {
+        for n in scales where w * pointsPerMeter(n) <= boxW && h * pointsPerMeter(n) <= boxH { return n }
+        return scales[scales.count - 1]
+    }
+
+    /// Longueur « ronde » de la barre d'échelle : environ le quart de la largeur du dessin.
+    static func barLength(drawingWidth w: Double) -> Double {
+        let target = max(w / 4, 0.1)
+        let nice = [0.1, 0.2, 0.25, 0.5, 1, 2, 2.5, 5, 10, 20, 25, 50, 100, 200, 250, 500]
+        return nice.last(where: { $0 <= target }) ?? 0.1
+    }
+
+    /// Espacement de la grille (m) pour que les lignes restent à au moins ~14 points l'une de l'autre.
+    static func gridStep(_ n: Int) -> Double {
+        let ppm = pointsPerMeter(n)
+        return [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100].first(where: { $0 * ppm >= 14 }) ?? 100
+    }
+}

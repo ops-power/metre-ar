@@ -4,7 +4,7 @@ let jaune = Color(red: 1, green: 0.83, blue: 0)
 
 struct ContentView: View {
     @StateObject private var model = MeasureModel()
-    @StateObject private var store = ProjectStore()
+    @StateObject private var store = ClientStore()
     @State private var showResults = false
     @State private var showProject = false
 
@@ -39,7 +39,7 @@ struct ContentView: View {
             .padding()
         }
         .sheet(isPresented: $showResults) { ResultsView(model: model, store: store) }
-        .sheet(isPresented: $showProject) { ProjectView(store: store) }
+        .sheet(isPresented: $showProject) { ClientsView(store: store) }
     }
 
     private var topBar: some View {
@@ -105,7 +105,7 @@ struct ContentView: View {
                 .accessibilityLabel("Poser un point")
                 Spacer()
                 circleButton("list.bullet.rectangle", "Résultats") { showResults = true }
-                circleButton("folder", "Projet") { showProject = true }
+                circleButton("person.2", "Clients et projets") { showProject = true }
             }
         }
     }
@@ -153,7 +153,7 @@ struct Reticle: View {
 
 struct ResultsView: View {
     @ObservedObject var model: MeasureModel
-    @ObservedObject var store: ProjectStore
+    @ObservedObject var store: ClientStore
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
 
@@ -219,11 +219,17 @@ struct ResultsView: View {
                 }
 
                 Section {
+                    Picker("Projet", selection: $store.activeProjectID) {
+                        Text("Aucun (non classé)").tag(UUID?.none)
+                        ForEach(store.allProjects, id: \.project.id) { item in
+                            Text("\(item.project.number) · \(item.client.name)").tag(Optional(item.project.id))
+                        }
+                    }
                     TextField("Nom (ex. Fosse septique)", text: $name)
                     Button("Enregistrer dans le projet", action: save)
                         .disabled(model.volume == nil)
                 } footer: {
-                    Text("Une photo de la vue caméra est jointe. Aire calculée à l'horizontale. Densités approximatives, à confirmer avec le fournisseur.")
+                    Text("Enregistré dans le projet choisi, avec une photo et le contour pour le plan à l'échelle. Aire calculée à l'horizontale. Densités approximatives, à confirmer avec le fournisseur.")
                 }
             }
             .navigationTitle("Résultats")
@@ -237,69 +243,33 @@ struct ResultsView: View {
 
     private func save() {
         guard let v = model.volume, let d = model.depth, let o = model.orderVolume else { return }
-        let item = SavedMeasure(
-            name: name.trimmingCharacters(in: .whitespaces).isEmpty ? "Section \(store.items.count + 1)" : name,
+        let count = (store.project(store.activeProjectID)?.project.measures.count ?? 0) + 1
+        var item = SavedMeasure(
+            name: name.trimmingCharacters(in: .whitespaces).isEmpty ? "Section \(count)" : name,
             date: .now, area: model.area, perimeter: model.perimeter, depth: d,
             volume: v, order: o,
             material: model.material.id == 0 ? model.material.name
-                : "\(model.material.name), humidité \(humidityLevels[model.humidity].lowercased())", tonnes: model.tonnes ?? 0)
+                : "\(model.material.name), humidité \(humidityLevels[model.humidity].lowercased())",
+            tonnes: model.tonnes ?? 0)
+        // Contour vu en plan, relatif au premier point, pour le plan à l'échelle
+        let pts = model.mode == .scan ? model.basePoints : model.contour
+        let origin = pts.first ?? .zero
+        item.kind = model.mode == .scan ? "scan" : "contour"
+        item.outline = pts.map { PlanPoint(x: Double($0.x - origin.x), z: Double($0.z - origin.z)) }
+        if model.mode == .scan {
+            item.maxHeight = model.scan?.maxHeight
+        } else if !model.manualDepthOn {
+            item.depthMarks = zip(model.depthPoints, model.depthReadings).map {
+                DepthMark(x: Double($0.0.x - origin.x), z: Double($0.0.z - origin.z), d: $0.1)
+            }
+        }
+        let saved = item
         model.snapshot { img in
-            var it = item
+            var it = saved
             it.photo = img.flatMap { store.savePhoto($0) }
-            store.items.append(it)
+            store.add(it)
             model.reset()
             dismiss()
-        }
-    }
-}
-
-struct ProjectView: View {
-    @ObservedObject var store: ProjectStore
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            List {
-                if store.items.isEmpty {
-                    Text("Aucune section. Mesurez une zone puis « Enregistrer dans le projet ».")
-                        .foregroundStyle(.secondary)
-                }
-                ForEach(store.items) { it in
-                    HStack(alignment: .top, spacing: 12) {
-                        if let img = store.image(it.photo) {
-                            Image(uiImage: img).resizable().scaledToFill()
-                                .frame(width: 64, height: 64).clipShape(RoundedRectangle(cornerRadius: 8))
-                        }
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(it.name).font(.headline)
-                            Text("\(it.material) · \(it.date.formatted(date: .abbreviated, time: .shortened))")
-                                .font(.caption).foregroundStyle(.secondary)
-                            Text("\(Fmt.num(it.area)) m² × \(Fmt.num(it.depth * 100, 1)) cm = \(Fmt.num(it.volume)) m³")
-                                .font(.subheadline).monospacedDigit()
-                            Text("Commande \(Fmt.num(it.order)) m³ · \(Fmt.yd3(it.order))" + (it.tonnes > 0 ? " · ≈ \(Fmt.num(it.tonnes, 1)) t" : ""))
-                                .font(.subheadline.weight(.semibold)).monospacedDigit()
-                        }
-                    }
-                }
-                .onDelete { store.delete(at: $0) }
-
-                if !store.items.isEmpty {
-                    Section("Total") {
-                        HStack { Text("Aire"); Spacer(); Text("\(Fmt.num(store.totalArea)) m²") }
-                        HStack { Text("Volume"); Spacer(); Text("\(Fmt.num(store.totalVolume)) m³") }
-                        HStack { Text("À commander").bold(); Spacer(); Text("\(Fmt.num(store.totalOrder)) m³ · \(Fmt.yd3(store.totalOrder))").bold() }
-                    }
-                    .monospacedDigit()
-                }
-            }
-            .navigationTitle("Projet")
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Fermer") { dismiss() } }
-                ToolbarItem(placement: .primaryAction) {
-                    ShareLink(item: store.summary) { Label("Partager", systemImage: "square.and.arrow.up") }
-                        .disabled(store.items.isEmpty)
-                }
-            }
         }
     }
 }

@@ -125,4 +125,19 @@ final class CalculsTests: XCTestCase {
         XCTAssertEqual(terre.density(9), 1.9) // valeur hors plage bornée
         XCTAssertEqual(humidityLevels.count, terre.densities.count)
     }
+
+    // MARK: Plan à l'échelle
+
+    func testEchellePlan() {
+        // 1:50 → 1 m réel = 20 mm = 56,69 points
+        XCTAssertEqual(PlanScale.pointsPerMeter(50), 56.693, accuracy: 0.001)
+        // Rectangle 6 × 4 m dans une zone de 540 × 520 pt : 1:25 trop grand (680 pt), 1:50 tient (340 pt)
+        XCTAssertEqual(PlanScale.best(width: 6, height: 4, boxW: 540, boxH: 520), 50)
+        // Terrain 30 × 20 m : 1:200 (425 × 283 pt)
+        XCTAssertEqual(PlanScale.best(width: 30, height: 20, boxW: 540, boxH: 520), 200)
+        XCTAssertEqual(PlanScale.barLength(drawingWidth: 6), 1)
+        XCTAssertEqual(PlanScale.barLength(drawingWidth: 30), 5)
+        XCTAssertEqual(PlanScale.gridStep(50), 0.25)  // 0,25 m = 14,2 pt
+        XCTAssertEqual(PlanScale.gridStep(200), 1)    // 1 m = 14,2 pt
+    }
 }
