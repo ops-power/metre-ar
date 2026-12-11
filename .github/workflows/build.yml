@@ -1,7 +1,8 @@
 name: Compiler l'app iPhone
 
+# Compilation principale : Codemagic (codemagic.yaml). Ici, seulement sur demande,
+# car les Mac gratuits de GitHub sont souvent saturés.
 on:
-  push:
   workflow_dispatch:
 
 permissions:
