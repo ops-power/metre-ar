@@ -221,9 +221,17 @@ final class ClientStore: ObservableObject {
         if !c.phone.isEmpty { lines.append("Tél. : \(c.phone)") }
         if !c.email.isEmpty { lines.append("Courriel : \(c.email)") }
         lines.append("")
-        lines += p.measures.map {
-            "\($0.name) (\($0.material)) : aire \(Fmt.num($0.area)) m², prof./haut. \(Fmt.num($0.depth * 100, 1)) cm, volume \(Fmt.num($0.volume)) m³, commande \(Fmt.num($0.order)) m³ (\(Fmt.yd3($0.order)))"
-                + ($0.tonnes > 0 ? ", ≈ \(Fmt.num($0.tonnes, 1)) t" : "")
+        lines += p.measures.map { (m: SavedMeasure) -> String in
+            if m.kind == "hauteur" {
+                return "\(m.name) : " + (m.depthMarks ?? []).map { Fmt.len($0.d, imperial: false) }.joined(separator: ", ")
+            }
+            if m.volume == 0 {
+                return "\(m.name) : aire \(Fmt.num(m.area)) m², périmètre \(Fmt.num(m.perimeter)) m"
+            }
+            var t = "\(m.name)\(m.material.isEmpty ? "" : " (\(m.material))") : aire \(Fmt.num(m.area)) m², prof./haut. \(Fmt.num(m.depth * 100, 1)) cm, volume \(Fmt.num(m.volume)) m³"
+            if m.order != m.volume { t += ", commande \(Fmt.num(m.order)) m³ (\(Fmt.yd3(m.order)))" }
+            if m.tonnes > 0 { t += ", ≈ \(Fmt.num(m.tonnes, 1)) t" }
+            return t
         }
         lines.append("TOTAL : \(Fmt.num(p.totalVolume)) m³, commande \(Fmt.num(p.totalOrder)) m³ (\(Fmt.yd3(p.totalOrder)))"
                      + (p.totalTonnes > 0 ? ", ≈ \(Fmt.num(p.totalTonnes, 1)) t" : ""))

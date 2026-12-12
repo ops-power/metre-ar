@@ -371,10 +371,17 @@ struct MeasureRow: View {
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(m.name).font(.headline)
-                Text("\(m.material) · \(m.date.formatted(date: .abbreviated, time: .shortened))")
+                Text([m.material.isEmpty ? nil : m.material, m.date.formatted(date: .abbreviated, time: .shortened)]
+                        .compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
                 if m.kind == "hauteur" {
                     Text((m.depthMarks ?? []).map { Fmt.len($0.d, imperial: false) }.joined(separator: " · "))
+                        .font(.subheadline).monospacedDigit()
+                } else if m.volume == 0 {
+                    Text("Aire \(Fmt.num(m.area)) m² · périmètre \(Fmt.num(m.perimeter)) m")
+                        .font(.subheadline).monospacedDigit()
+                } else if m.tonnes == 0 && m.order == m.volume {
+                    Text("\(Fmt.num(m.area)) m² × \(Fmt.num(m.depth * 100, 1)) cm = \(Fmt.num(m.volume)) m³ · \(Fmt.yd3(m.volume))")
                         .font(.subheadline).monospacedDigit()
                 } else {
                 Text("\(Fmt.num(m.area)) m² × \(Fmt.num(m.depth * 100, 1)) cm = \(Fmt.num(m.volume)) m³")

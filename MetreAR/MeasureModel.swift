@@ -111,11 +111,22 @@ final class MeasureModel: ObservableObject {
         return area * d
     }
 
-    var orderVolume: Double? { volume.map { $0 * (1 + wastePct / 100) } }
+    /// Foisonnement, matériau et humidité : seulement pour un volume de matériel (scan de tas).
+    var usesMaterial: Bool { task == .scan }
+    var orderVolume: Double? { volume.map { usesMaterial ? $0 * (1 + wastePct / 100) : $0 } }
     var material: Material { materials[materialID] }
+
+    /// On peut enregistrer dès qu'il y a quelque chose de mesuré (une longueur suffit).
+    var canSave: Bool {
+        switch mode {
+        case .height: return !heightReadings.isEmpty
+        case .scan: return scan != nil
+        case .contour, .depth: return contour.count >= 2
+        }
+    }
     var tonnes: Double? {
         let d = material.density(humidity)
-        guard let o = orderVolume, d > 0 else { return nil }
+        guard usesMaterial, let o = orderVolume, d > 0 else { return nil }
         return o * d
     }
 
@@ -239,8 +250,15 @@ final class MeasureModel: ObservableObject {
 
     func snapshot(_ done: @escaping @MainActor (UIImage?) -> Void) {
         guard let v = arView else { done(nil); return }
+        // Si la photo tarde, on enregistre quand même sans elle
+        let flag = OnceFlag()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) {
+            MainActor.assumeIsolated { if flag.claim() { done(nil) } }
+        }
         v.snapshot(saveToHDR: false) { img in
-            Task { @MainActor in done(img) }
+            Task { @MainActor in
+                if flag.claim() { done(img) }
+            }
         }
     }
 
@@ -419,5 +437,17 @@ struct ARViewContainer: UIViewRepresentable {
 
     static func dismantleUIView(_ uiView: ARView, coordinator: ()) {
         uiView.session.pause()
+    }
+}
+
+/// Garantit qu'une action n'est exécutée qu'une fois (photo reçue ou délai dépassé).
+final class OnceFlag: @unchecked Sendable {
+    private var used = false
+    private let lock = NSLock()
+    func claim() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if used { return false }
+        used = true
+        return true
     }
 }

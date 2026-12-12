@@ -63,8 +63,12 @@ struct PlanPage: View {
                         Text("\(measure.kind == "scan" ? "Hauteur moyenne" : "Profondeur moyenne") : \(Fmt.len(measure.depth, imperial: false))")
                     }
                     if let h = measure.maxHeight { Text("Hauteur maximale : \(Fmt.len(h, imperial: false))") }
-                    Text("Volume : \(Fmt.num(measure.volume)) m³ (\(Fmt.yd3(measure.volume)))").fontWeight(.semibold)
-                    Text("\(measure.material)\(measure.tonnes > 0 ? " · ≈ \(Fmt.num(measure.tonnes, 1)) t" : "")")
+                    if measure.volume > 0 {
+                        Text("Volume : \(Fmt.num(measure.volume)) m³ (\(Fmt.yd3(measure.volume)))").fontWeight(.semibold)
+                    }
+                    if !measure.material.isEmpty {
+                        Text("\(measure.material)\(measure.tonnes > 0 ? " · ≈ \(Fmt.num(measure.tonnes, 1)) t" : "")")
+                    }
                 }
                 .font(.system(size: 9))
             }

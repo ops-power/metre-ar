@@ -194,6 +194,7 @@ struct ResultsView: View {
     var onSaved: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
+    @State private var saving = false
 
     var body: some View {
         NavigationStack {
@@ -253,7 +254,13 @@ struct ResultsView: View {
                 } header: { Text("Profondeur") }
                 }
 
-                Section("Quantités") {
+                if !model.usesMaterial {
+                    Section("Volume") {
+                        row("Volume", model.volume.map { "\(Fmt.vol($0, imperial: model.imperial)) · \(Fmt.yd3($0))" }
+                            ?? "– (ajoutez une profondeur pour l'obtenir)")
+                    }
+                } else {
+                Section("Volume de matériel") {
                     row("Volume", model.volume.map { "\(Fmt.vol($0, imperial: model.imperial)) · \(Fmt.yd3($0))" } ?? "–")
                     Stepper("Pertes / foisonnement : \(Int(model.wastePct)) %", value: $model.wastePct, in: 0...50, step: 5)
                     Picker("Matériau", selection: $model.materialID) {
@@ -270,6 +277,7 @@ struct ResultsView: View {
                     if let t = model.tonnes { row("Poids approx.", "\(Fmt.num(t, 1)) t") }
                 }
                 }
+                }
 
                 Section {
                     Picker("Projet", selection: $store.activeProjectID) {
@@ -279,14 +287,24 @@ struct ResultsView: View {
                         }
                     }
                     TextField("Nom (ex. Fosse septique)", text: $name)
-                    Button("Enregistrer dans le projet", action: save)
-                        .disabled(model.mode == .height ? model.heightReadings.isEmpty : model.volume == nil)
-                } footer: {
-                    Text("Enregistré dans le projet choisi, avec une photo et le contour pour le plan à l'échelle. Aire calculée à l'horizontale. Densités approximatives, à confirmer avec le fournisseur.")
+                    Button(action: save) {
+                        Label(saving ? "Enregistrement…" : "Enregistrer dans le projet", systemImage: "tray.and.arrow.down.fill")
+                            .font(.headline)
+                    }
+                    .disabled(!model.canSave || saving)
+                } header: { Text("Enregistrer") } footer: {
+                    Text(model.canSave
+                         ? "Enregistré dans le projet choisi, avec une photo et le contour pour le plan à l'échelle."
+                         : "Posez au moins deux points (ou calculez le scan) pour pouvoir enregistrer.")
                 }
             }
             .navigationTitle("Résultats")
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Fermer") { dismiss() } } }
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Continuer à mesurer") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Enregistrer", action: save).fontWeight(.semibold).disabled(!model.canSave || saving)
+                }
+            }
         }
     }
 
@@ -295,6 +313,7 @@ struct ResultsView: View {
     }
 
     private func finish(_ item: SavedMeasure) {
+        saving = true
         model.snapshot { img in
             var it = item
             it.photo = img.flatMap { store.savePhoto($0) }
@@ -320,13 +339,14 @@ struct ResultsView: View {
             finish(item)
             return
         }
-        guard let v = model.volume, let d = model.depth, let o = model.orderVolume else { return }
+        guard model.canSave else { return }
+        let v = model.volume ?? 0, d = model.depth ?? 0, o = model.orderVolume ?? v
         let count = (store.project(store.activeProjectID)?.project.measures.count ?? 0) + 1
         var item = SavedMeasure(
             name: name.trimmingCharacters(in: .whitespaces).isEmpty ? "Section \(count)" : name,
             date: .now, area: model.area, perimeter: model.perimeter, depth: d,
             volume: v, order: o,
-            material: model.material.id == 0 ? model.material.name
+            material: !model.usesMaterial || model.material.id == 0 ? ""
                 : "\(model.material.name), humidité \(humidityLevels[model.humidity].lowercased())",
             tonnes: model.tonnes ?? 0)
         // Contour vu en plan, relatif au premier point, pour le plan à l'échelle
