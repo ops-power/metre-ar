@@ -644,13 +644,14 @@ struct PlansView: View {
                             ForEach(client.projects) { Text("\($0.number) · \($0.name)").tag(Optional($0.id)) }
                         }
                     }
+                    if let project { ImportedPlansSection(store: store, projectID: project.id) }
                     Section {
                         Picker("Type de plan", selection: $kind) {
                             ForEach(PlanKind.allCases) { Label($0.rawValue, systemImage: $0.icon).tag($0) }
                         }
                         .pickerStyle(.inline)
                         .labelsHidden()
-                    } header: { Text("Type de plan") } footer: { Text(kind.detail) }
+                    } header: { Text("Créer un plan à partir des mesures") } footer: { Text(kind.detail) }
 
                     if kind.perMeasure {
                         Section("Mesure") {

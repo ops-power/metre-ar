@@ -331,6 +331,7 @@ struct ProjectDetailView: View {
                     }
                     .onDelete { store.deleteMeasures(projectID: p.id, at: $0) }
                 }
+                ImportedPlansSection(store: store, projectID: p.id)
                 if !p.measures.isEmpty {
                     Section("Total") {
                         LabeledContent("Aire", value: "\(Fmt.num(p.totalArea)) m²")

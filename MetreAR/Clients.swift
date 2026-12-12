@@ -26,6 +26,15 @@ struct SavedMeasure: Identifiable, Codable {
     var maxHeight: Double?
 }
 
+/// Plan importé (PDF ou image) rangé dans un projet.
+struct ImportedPlan: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var name: String
+    var fileName: String       // fichier dans Documents/plans/
+    var isPDF: Bool
+    var date = Date()
+}
+
 struct Project: Identifiable, Codable {
     var id = UUID()
     var number: String
@@ -33,6 +42,7 @@ struct Project: Identifiable, Codable {
     var site: String           // adresse du chantier
     var created = Date()
     var measures: [SavedMeasure] = []
+    var plans: [ImportedPlan]? = nil   // optionnel : absent des projets créés avant l'import
 
     var totalArea: Double { measures.map(\.area).reduce(0, +) }
     var totalVolume: Double { measures.map(\.volume).reduce(0, +) }
@@ -138,7 +148,7 @@ final class ClientStore: ObservableObject {
 
     func delete(clientID: UUID) {
         guard let i = clients.firstIndex(where: { $0.id == clientID }) else { return }
-        for p in clients[i].projects { p.measures.forEach(removePhoto) }
+        for p in clients[i].projects { p.measures.forEach(removePhoto); removePlans(p) }
         if let a = locate(activeProjectID), a.c == i { activeProjectID = nil }
         clients.remove(at: i)
     }
@@ -167,6 +177,7 @@ final class ClientStore: ObservableObject {
     func delete(projectID: UUID) {
         guard let l = locate(projectID) else { return }
         clients[l.c].projects[l.p].measures.forEach(removePhoto)
+        removePlans(clients[l.c].projects[l.p])
         if activeProjectID == projectID { activeProjectID = nil }
         clients[l.c].projects.remove(at: l.p)
     }
@@ -192,6 +203,58 @@ final class ClientStore: ObservableObject {
         guard let l = locate(projectID) else { return }
         offsets.map { clients[l.c].projects[l.p].measures[$0] }.forEach(removePhoto)
         clients[l.c].projects[l.p].measures.remove(atOffsets: offsets)
+    }
+
+    // MARK: Plans importés
+
+    var plansDir: URL {
+        let d = dir.appendingPathComponent("plans", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    func url(of plan: ImportedPlan) -> URL { plansDir.appendingPathComponent(plan.fileName) }
+
+    /// Copie un fichier choisi (PDF ou image) dans l'app et l'ajoute au projet.
+    @discardableResult
+    func importPlan(from source: URL, to projectID: UUID) -> Bool {
+        guard let l = locate(projectID) else { return false }
+        let scoped = source.startAccessingSecurityScopedResource()
+        defer { if scoped { source.stopAccessingSecurityScopedResource() } }
+        let ext = source.pathExtension.lowercased()
+        let file = UUID().uuidString + "." + (ext.isEmpty ? "pdf" : ext)
+        do {
+            try FileManager.default.copyItem(at: source, to: plansDir.appendingPathComponent(file))
+        } catch { return false }
+        let plan = ImportedPlan(name: source.deletingPathExtension().lastPathComponent, fileName: file, isPDF: ext == "pdf")
+        clients[l.c].projects[l.p].plans = (clients[l.c].projects[l.p].plans ?? []) + [plan]
+        return true
+    }
+
+    /// Ajoute une photo (photothèque) comme plan, en JPEG.
+    @discardableResult
+    func importPlanImage(_ data: Data, name: String, to projectID: UUID) -> Bool {
+        guard let l = locate(projectID), let img = UIImage(data: data), let jpg = img.jpegData(compressionQuality: 0.9) else { return false }
+        let file = UUID().uuidString + ".jpg"
+        do { try jpg.write(to: plansDir.appendingPathComponent(file)) } catch { return false }
+        let plan = ImportedPlan(name: name, fileName: file, isPDF: false)
+        clients[l.c].projects[l.p].plans = (clients[l.c].projects[l.p].plans ?? []) + [plan]
+        return true
+    }
+
+    func rename(plan: ImportedPlan, to name: String, in projectID: UUID) {
+        guard let l = locate(projectID), let i = clients[l.c].projects[l.p].plans?.firstIndex(where: { $0.id == plan.id }) else { return }
+        clients[l.c].projects[l.p].plans?[i].name = name
+    }
+
+    func delete(plan: ImportedPlan, in projectID: UUID) {
+        guard let l = locate(projectID) else { return }
+        try? FileManager.default.removeItem(at: url(of: plan))
+        clients[l.c].projects[l.p].plans?.removeAll { $0.id == plan.id }
+    }
+
+    private func removePlans(_ p: Project) {
+        for plan in p.plans ?? [] { try? FileManager.default.removeItem(at: url(of: plan)) }
     }
 
     // MARK: Photos
