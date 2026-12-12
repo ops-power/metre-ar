@@ -55,7 +55,25 @@ struct Material: Identifiable, Hashable {
     /// Masse volumique en vrac (t/m³) selon l'humidité : faible, moyenne, élevée, très élevée.
     /// Valeurs moyennes approximatives, à confirmer avec le fournisseur ou un billet de pesée.
     let densities: [Double]
+    /// Foisonnement moyen (%) : augmentation de volume entre le sol en place et le matériau excavé, en vrac.
+    /// Valeurs moyennes des tables de terrassement ; varient selon le compactage et l'humidité.
+    var swell: Double = 0
     func density(_ humidity: Int) -> Double { densities[min(max(humidity, 0), densities.count - 1)] }
+}
+
+/// Mode de calcul du foisonnement.
+enum SwellMode: String, CaseIterable, Identifiable {
+    case auto = "Automatique", manual = "Manuel", none = "Aucun"
+    var id: String { rawValue }
+
+    /// Pourcentage appliqué selon le mode, le matériau et la valeur manuelle.
+    func percent(material: Material, manual: Double) -> Double {
+        switch self {
+        case .auto: return material.swell
+        case .manual: return manual
+        case .none: return 0
+        }
+    }
 }
 
 let humidityLevels = ["Faible", "Moyenne", "Élevée", "Très élevée"]
@@ -63,13 +81,14 @@ let humidityLevels = ["Faible", "Moyenne", "Élevée", "Très élevée"]
 let materials: [Material] = [
     Material(id: 0, name: "Aucun", densities: [0, 0, 0, 0]),
     Material(id: 1, name: "Béton (frais)", densities: [2.4, 2.4, 2.4, 2.4]),
-    Material(id: 2, name: "Gravier / pierre concassée", densities: [1.5, 1.6, 1.7, 1.8]),
-    Material(id: 3, name: "Sable", densities: [1.45, 1.6, 1.8, 1.95]),
-    Material(id: 4, name: "Terre / remblai", densities: [1.3, 1.5, 1.7, 1.9]),
-    Material(id: 5, name: "Terre végétale", densities: [1.0, 1.2, 1.4, 1.6]),
-    Material(id: 6, name: "Argile", densities: [1.4, 1.6, 1.8, 2.0]),
+    Material(id: 2, name: "Gravier / pierre concassée", densities: [1.5, 1.6, 1.7, 1.8], swell: 15),
+    Material(id: 3, name: "Sable", densities: [1.45, 1.6, 1.8, 1.95], swell: 12),
+    Material(id: 4, name: "Terre / remblai", densities: [1.3, 1.5, 1.7, 1.9], swell: 25),
+    Material(id: 5, name: "Terre végétale", densities: [1.0, 1.2, 1.4, 1.6], swell: 25),
+    Material(id: 6, name: "Argile", densities: [1.4, 1.6, 1.8, 2.0], swell: 35),
     Material(id: 7, name: "Asphalte", densities: [2.3, 2.3, 2.3, 2.3]),
     Material(id: 8, name: "Paillis", densities: [0.3, 0.4, 0.55, 0.7]),
+    Material(id: 9, name: "Roc dynamité", densities: [1.7, 1.75, 1.8, 1.85], swell: 60),
 ]
 
 enum Fmt {

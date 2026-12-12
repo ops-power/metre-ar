@@ -20,6 +20,7 @@ struct ManualMeasureForm: View {
     @State private var materialID = 4
     @State private var humidity = 1
     @State private var waste: Double = 10
+    @State private var swellMode: SwellMode = .auto
     @Environment(\.dismiss) private var dismiss
 
     private func num(_ s: String) -> Double? {
@@ -51,7 +52,7 @@ struct ManualMeasureForm: View {
         guard let a = area, let d = depM else { return nil }
         return a * d
     }
-    private var order: Double? { volume.map { $0 * (1 + waste / 100) } }
+    private var order: Double? { volume.map { $0 * (1 + swellMode.percent(material: material, manual: waste) / 100) } }
     private var material: Material { materials[materialID] }
     private var tonnes: Double? {
         let d = material.density(humidity)
@@ -95,7 +96,16 @@ struct ManualMeasureForm: View {
                         ForEach(humidityLevels.indices, id: \.self) { Text(humidityLevels[$0]).tag($0) }
                     }
                     .pickerStyle(.segmented)
-                    Stepper("Pertes / foisonnement : \(Int(waste)) %", value: $waste, in: 0...50, step: 5)
+                    Picker("Foisonnement", selection: $swellMode) {
+                        ForEach(SwellMode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    if swellMode == .manual {
+                        Stepper("Foisonnement : \(Int(waste)) %", value: $waste, in: 0...80, step: 5)
+                    } else {
+                        row("Foisonnement appliqué", swellMode == .auto
+                            ? "\(Int(material.swell)) % (moyenne : \(material.name.lowercased()))" : "0 %")
+                    }
                 }
                 Section("Résultat") {
                     if let a = area { row("Aire", "\(Fmt.num(a)) m² · \(Fmt.num(a / U.ft2, 1)) pi²") }

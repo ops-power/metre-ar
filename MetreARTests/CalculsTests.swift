@@ -126,6 +126,16 @@ final class CalculsTests: XCTestCase {
         XCTAssertEqual(humidityLevels.count, terre.densities.count)
     }
 
+    func testFoisonnementAutomatique() {
+        let terre = materials[4], beton = materials[1]
+        XCTAssertEqual(SwellMode.auto.percent(material: terre, manual: 5), 25)
+        XCTAssertEqual(SwellMode.auto.percent(material: beton, manual: 5), 0)
+        XCTAssertEqual(SwellMode.manual.percent(material: terre, manual: 5), 5)
+        XCTAssertEqual(SwellMode.none.percent(material: terre, manual: 5), 0)
+        // 10 m³ de terre en place → 12,5 m³ en vrac
+        XCTAssertEqual(10 * (1 + SwellMode.auto.percent(material: terre, manual: 0) / 100), 12.5, accuracy: 1e-9)
+    }
+
     // MARK: Plan à l'échelle
 
     func testEchellePlan() {

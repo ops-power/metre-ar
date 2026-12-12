@@ -262,7 +262,6 @@ struct ResultsView: View {
                 } else {
                 Section("Volume de matériel") {
                     row("Volume", model.volume.map { "\(Fmt.vol($0, imperial: model.imperial)) · \(Fmt.yd3($0))" } ?? "–")
-                    Stepper("Pertes / foisonnement : \(Int(model.wastePct)) %", value: $model.wastePct, in: 0...50, step: 5)
                     Picker("Matériau", selection: $model.materialID) {
                         ForEach(materials) { m in Text(m.name).tag(m.id) }
                     }
@@ -270,11 +269,23 @@ struct ResultsView: View {
                         ForEach(humidityLevels.indices, id: \.self) { Text(humidityLevels[$0]).tag($0) }
                     }
                     .pickerStyle(.segmented)
+                    Picker("Foisonnement", selection: $model.swellMode) {
+                        ForEach(SwellMode.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    if model.swellMode == .manual {
+                        Stepper("Foisonnement : \(Int(model.wastePct)) %", value: $model.wastePct, in: 0...80, step: 5)
+                    } else {
+                        row("Foisonnement appliqué", model.swellMode == .auto
+                            ? "\(Int(model.material.swell)) % (moyenne : \(model.material.name.lowercased()))" : "0 %")
+                    }
                     if model.material.density(model.humidity) > 0 {
                         row("Masse volumique", "≈ \(Fmt.num(model.material.density(model.humidity), 2)) t/m³")
                     }
                     row("À commander", model.orderVolume.map { "\(Fmt.num($0)) m³ · \(Fmt.yd3($0))" } ?? "–")
                     if let t = model.tonnes { row("Poids approx.", "\(Fmt.num(t, 1)) t") }
+                    Text("Le foisonnement convertit un volume en place (sol non excavé) en volume en vrac (camion). Un tas déjà excavé est déjà foisonné : choisissez « Aucun » pour son volume réel.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 }
                 }

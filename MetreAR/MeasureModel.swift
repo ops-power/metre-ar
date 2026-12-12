@@ -54,7 +54,8 @@ final class MeasureModel: ObservableObject {
     @Published var imperial = false
     @Published var manualDepthOn = false
     @Published var manualDepthText = ""
-    @Published var wastePct: Double = 10
+    @Published var wastePct: Double = 10          // valeur manuelle
+    @Published var swellMode: SwellMode = .auto
     @Published var materialID = 4
     @Published var humidity = 1   // 0 faible, 1 moyenne, 2 élevée, 3 très élevée
 
@@ -113,7 +114,8 @@ final class MeasureModel: ObservableObject {
 
     /// Foisonnement, matériau et humidité : seulement pour un volume de matériel (scan de tas).
     var usesMaterial: Bool { task == .scan }
-    var orderVolume: Double? { volume.map { usesMaterial ? $0 * (1 + wastePct / 100) : $0 } }
+    var swellPct: Double { usesMaterial ? swellMode.percent(material: material, manual: wastePct) : 0 }
+    var orderVolume: Double? { volume.map { $0 * (1 + swellPct / 100) } }
     var material: Material { materials[materialID] }
 
     /// On peut enregistrer dès qu'il y a quelque chose de mesuré (une longueur suffit).
