@@ -180,6 +180,12 @@ struct ClientDetailView: View {
                         Text("Aucune coordonnée. Touchez Modifier.").foregroundStyle(.secondary)
                     }
                 }
+                Section("Plans") {
+                    NavigationLink { PlansView(store: store, clientID: c.id, projectID: c.projects.first?.id) } label: {
+                        Label("Plans et PDF", systemImage: "doc.richtext")
+                    }
+                    .disabled(c.projects.isEmpty)
+                }
                 Section("Projets") {
                     ForEach(c.projects) { p in
                         NavigationLink { ProjectDetailView(store: store, projectID: p.id) } label: {
@@ -290,7 +296,6 @@ struct ProjectDetailView: View {
     @ObservedObject var store: ClientStore
     let projectID: UUID
     @State private var editing = false
-    @State private var pdfURL: URL?
     @State private var task: MeasureTask?
     @State private var manualEntry = false
 
@@ -339,17 +344,12 @@ struct ProjectDetailView: View {
             .navigationTitle(p.number)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if let pdfURL {
-                        ShareLink(item: pdfURL) { Label("Plans PDF", systemImage: "doc.richtext") }
+                    NavigationLink { PlansView(store: store, clientID: c.id, projectID: p.id) } label: {
+                        Label("Plans", systemImage: "doc.richtext")
                     }
                     ShareLink(item: store.summary(p.id)) { Label("Résumé", systemImage: "square.and.arrow.up") }
                     Button("Modifier") { editing = true }
                 }
-            }
-            .task(id: p.measures.map(\.id)) {
-                pdfURL = p.measures.isEmpty ? nil
-                    : PlanPDF.make(pages: p.measures.map { PlanPage(measure: $0, client: c, project: p) },
-                                   fileName: "Plans-\(p.number).pdf")
             }
             .sheet(isPresented: $editing) { ProjectEditForm(store: store, project: p) }
             .sheet(isPresented: $manualEntry) { ManualMeasureForm(store: store, projectID: p.id) }
