@@ -206,8 +206,20 @@ struct MeasurePlanPage: View {
     }
 }
 
+/// Contour et points de profondeur tournés pour que les murs principaux soient droits sur la page.
+func orientedGeometry(_ m: SavedMeasure) -> (pts: [PlanPoint], marks: [DepthMark]) {
+    let marks = m.depthMarks ?? []
+    guard let o = m.outline, o.count >= 2, !m.isCircle else { return (m.outline ?? [], marks) }
+    let a = -Geo2.dominantAngle(o.map { SIMD2($0.x, $0.z) })
+    guard abs(a) > 0.002 else { return (o, marks) }
+    func r(_ x: Double, _ z: Double) -> SIMD2<Double> { Geo2.rotate([SIMD2(x, z)], by: a)[0] }
+    return (o.map { let q = r($0.x, $0.z); return PlanPoint(x: q.x, z: q.y) },
+            marks.map { let q = r($0.x, $0.z); return DepthMark(x: q.x, z: q.y, d: $0.d) })
+}
+
 func outlineExtent(_ m: SavedMeasure) -> (w: Double, h: Double) {
-    guard let p = m.outline, p.count >= 2 else { return (1, 1) }
+    let p = orientedGeometry(m).pts
+    guard p.count >= 2 else { return (1, 1) }
     let xs = p.map(\.x), zs = p.map(\.z)
     return (max((xs.max() ?? 0) - (xs.min() ?? 0), 0.01), max((zs.max() ?? 0) - (zs.min() ?? 0), 0.01))
 }
@@ -223,7 +235,9 @@ struct PlanDrawing: View {
 
     var body: some View {
         Canvas { ctx, size in
-            guard let pts = measure.outline, pts.count >= 2 else {
+            let geo = orientedGeometry(measure)
+            let pts = geo.pts
+            guard pts.count >= 2 else {
                 ctx.draw(Text("Pas de contour pour cette mesure.").font(.system(size: compact ? 7 : 10)),
                          at: CGPoint(x: size.width / 2, y: size.height / 2))
                 return
@@ -268,7 +282,7 @@ struct PlanDrawing: View {
 
             let cx = xs.reduce(0, +) / Double(xs.count), cz = zs.reduce(0, +) / Double(zs.count)
             let cnt = pts.count
-            let detailed = cnt <= 16 // un cercle (48 points) n'affiche pas une cote par segment
+            let detailed = !measure.isCircle // un cercle n'affiche pas une cote par segment
             if !detailed {
                 label("⌀ \(options.units.len((maxX - minX + maxZ - minZ) / 2))", at: CGPoint(x: P(cx, cz).x, y: P(cx, maxZ).y + 12))
             }
@@ -291,7 +305,7 @@ struct PlanDrawing: View {
                 }
             }
             if showDepths {
-                for (i, d) in (measure.depthMarks ?? []).enumerated() {
+                for (i, d) in geo.marks.enumerated() {
                     let q = P(d.x, d.z)
                     ctx.fill(Path(ellipseIn: CGRect(x: q.x - 3, y: q.y - 3, width: 6, height: 6)), with: .color(.blue))
                     label("P\(i + 1) \(options.units.len(d.d))", at: CGPoint(x: q.x, y: q.y - 9), color: .blue)
@@ -643,33 +657,52 @@ enum PlanPDF {
 // MARK: - Aperçu d'une mesure (depuis la liste d'un projet)
 
 struct PlanScreen: View {
-    let measure: SavedMeasure
-    let client: Client?
-    let project: Project?
+    @ObservedObject var store: ClientStore
+    let projectID: UUID
+    let measureID: UUID
     @State private var url: URL?
-
-    private var page: AnyView {
-        AnyView(MeasurePlanPage(measure: measure, client: client, project: project,
-                                excavation: !(measure.depthMarks ?? []).isEmpty && measure.kind != "hauteur"))
-    }
+    @State private var confirmSquare = false
 
     var body: some View {
-        GeometryReader { geo in
-            let s = min(geo.size.width / 612, 1.5)
-            ScrollView([.vertical, .horizontal]) {
-                page
-                    .scaleEffect(s, anchor: .topLeading)
-                    .frame(width: 612 * s, height: 792 * s, alignment: .topLeading)
-                    .shadow(radius: 3)
+        if let r = store.project(projectID), let m = r.project.measures.first(where: { $0.id == measureID }) {
+            let page = AnyView(MeasurePlanPage(measure: m, client: r.client, project: r.project,
+                                               excavation: !(m.depthMarks ?? []).isEmpty && m.kind != "hauteur"))
+            GeometryReader { geo in
+                let s = min(geo.size.width / 612, 1.5)
+                ScrollView([.vertical, .horizontal]) {
+                    page
+                        .scaleEffect(s, anchor: .topLeading)
+                        .frame(width: 612 * s, height: 792 * s, alignment: .topLeading)
+                        .shadow(radius: 3)
+                }
             }
+            .background(Color(.systemGray5))
+            .navigationTitle(m.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    if m.canSquare {
+                        Button { confirmSquare = true } label: { Label("Équerrer", systemImage: "square.on.square.dashed") }
+                    }
+                    if let url { ShareLink(item: url) { Label("Plan PDF", systemImage: "square.and.arrow.up") } }
+                }
+            }
+            .task(id: m.area) {
+                url = PlanPDF.make(pages: [page], fileName: "Plan-\(r.project.number)-\(m.name).pdf")
+            }
+            .confirmationDialog("Équerrer ce contour ?", isPresented: $confirmSquare, titleVisibility: .visible) {
+                let sq = m.squared()
+                Button(sq.fixed == 0 ? "Nettoyer et orienter" : "Équerrer \(sq.fixed) coin\(sq.fixed > 1 ? "s" : "")") {
+                    store.update(measure: sq.measure, in: projectID)
+                }
+                Button("Annuler", role: .cancel) {}
+            } message: {
+                let sq = m.squared()
+                Text("Les côtés à moins de 8° de l'équerre sont redressés à 90° ; les côtés en biais sont conservés. Aire : \(Fmt.num(m.area)) → \(Fmt.num(sq.measure.area)) m².")
+            }
+        } else {
+            Text("Mesure supprimée.").foregroundStyle(.secondary)
         }
-        .background(Color(.systemGray5))
-        .navigationTitle(measure.name)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            if let url { ShareLink(item: url) { Label("Plan PDF", systemImage: "square.and.arrow.up") } }
-        }
-        .task { url = PlanPDF.make(pages: [page], fileName: "Plan-\(project?.number ?? "mesure")-\(measure.name).pdf") }
     }
 }
 

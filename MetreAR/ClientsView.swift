@@ -348,7 +348,7 @@ struct ProjectDetailView: View {
                             .foregroundStyle(.secondary)
                     }
                     ForEach(p.measures) { m in
-                        NavigationLink { PlanScreen(measure: m, client: c, project: p) } label: {
+                        NavigationLink { PlanScreen(store: store, projectID: p.id, measureID: m.id) } label: {
                             MeasureRow(m: m, image: store.image(m.photo))
                         }
                     }

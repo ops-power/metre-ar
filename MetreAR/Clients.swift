@@ -55,6 +55,30 @@ struct ProjectPhoto: Identifiable, Codable, Hashable {
     var date = Date()
 }
 
+extension SavedMeasure {
+    var isCircle: Bool { kind == "manuel" && (outline?.count ?? 0) >= 40 }
+    var canSquare: Bool { (outline?.count ?? 0) >= 3 && !isCircle && kind != "scan" && kind != "hauteur" }
+
+    /// Version équerrée de la mesure : contour nettoyé, orienté, côtés presque droits à 90°.
+    /// Aire et périmètre recalculés ; volume, commande et tonnes ajustés dans la même proportion.
+    func squared() -> (measure: SavedMeasure, fixed: Int) {
+        let p2 = (outline ?? []).map { SIMD2($0.x, $0.z) }
+        let r = Geo2.square(Geo2.clean(p2))
+        var m = self
+        m.outline = r.points.map { PlanPoint(x: $0.x, z: $0.y) }
+        m.depthMarks = depthMarks?.map { d in
+            let q = Geo2.rotate([SIMD2(d.x, d.z)], by: r.rotation)[0]
+            return DepthMark(x: q.x, z: q.y, d: d.d)
+        }
+        let newArea = Geo2.area(r.points)
+        let ratio = area > 0 ? newArea / area : 1
+        m.area = newArea
+        m.perimeter = Geo2.perimeter(r.points)
+        m.volume *= ratio; m.order *= ratio; m.tonnes *= ratio
+        return (m, r.fixed)
+    }
+}
+
 struct Project: Identifiable, Codable {
     var id = UUID()
     var number: String
@@ -224,7 +248,12 @@ final class ClientStore: ObservableObject {
         clients[l.c].projects[l.p].measures.append(m)
     }
 
-        func deleteMeasures(projectID: UUID, at offsets: IndexSet) {
+        func update(measure: SavedMeasure, in projectID: UUID) {
+        guard let l = locate(projectID), let i = clients[l.c].projects[l.p].measures.firstIndex(where: { $0.id == measure.id }) else { return }
+        clients[l.c].projects[l.p].measures[i] = measure
+    }
+
+    func deleteMeasures(projectID: UUID, at offsets: IndexSet) {
         guard let l = locate(projectID) else { return }
         offsets.map { clients[l.c].projects[l.p].measures[$0] }.forEach(removePhoto)
         clients[l.c].projects[l.p].measures.remove(atOffsets: offsets)

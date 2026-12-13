@@ -217,6 +217,15 @@ struct ResultsView: View {
                     row("Points", "\(model.mode == .scan ? model.basePoints.count : model.contour.count)")
                     row("Périmètre", Fmt.len(model.perimeter, imperial: model.imperial))
                     row("Aire (en plan)", Fmt.area(model.area, imperial: model.imperial))
+                    if model.mode != .scan && model.contour.count >= 3 {
+                        Toggle("Équerrer les coins (±8°)", isOn: $model.squareCorners)
+                        if model.squareCorners {
+                            let pc = model.planContour
+                            Text(pc.fixed == 0 ? "Tous les coins sont déjà d'équerre."
+                                 : "\(pc.fixed) coin\(pc.fixed > 1 ? "s" : "") redressé\(pc.fixed > 1 ? "s" : "") à 90°. Aire sans équerrage : \(Fmt.area(model.rawArea, imperial: model.imperial)).")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
                 }
                 if model.mode == .scan {
                     Section {
@@ -364,12 +373,18 @@ struct ResultsView: View {
         let pts = model.mode == .scan ? model.basePoints : model.contour
         let origin = pts.first ?? .zero
         item.kind = model.mode == .scan ? "scan" : "contour"
-        item.outline = pts.map { PlanPoint(x: Double($0.x - origin.x), z: Double($0.z - origin.z)) }
         if model.mode == .scan {
+            item.outline = pts.map { PlanPoint(x: Double($0.x - origin.x), z: Double($0.z - origin.z)) }
             item.maxHeight = model.scan?.maxHeight
-        } else if !model.manualDepthOn {
-            item.depthMarks = zip(model.depthPoints, model.depthReadings).map {
-                DepthMark(x: Double($0.0.x - origin.x), z: Double($0.0.z - origin.z), d: $0.1)
+        } else {
+            // Contour nettoyé, orienté et équerré ; les points de profondeur suivent la même rotation
+            let pc = model.planContour
+            item.outline = pc.points.map { PlanPoint(x: $0.x, z: $0.y) }
+            if !model.manualDepthOn {
+                item.depthMarks = zip(model.depthPoints, model.depthReadings).map { p, d in
+                    let q = Geo2.rotate([SIMD2(Double(p.x - origin.x), Double(p.z - origin.z))], by: pc.rotation)[0]
+                    return DepthMark(x: q.x, z: q.y, d: d)
+                }
             }
         }
         finish(item)

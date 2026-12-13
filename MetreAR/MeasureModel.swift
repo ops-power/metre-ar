@@ -56,6 +56,7 @@ final class MeasureModel: ObservableObject {
     @Published var manualDepthText = ""
     @Published var wastePct: Double = 10          // valeur manuelle
     @Published var swellMode: SwellMode = .auto
+    @Published var squareCorners = true   // équerrage des côtés presque droits
     @Published var materialID = 4
     @Published var humidity = 1   // 0 faible, 1 moyenne, 2 élevée, 3 très élevée
 
@@ -79,8 +80,18 @@ final class MeasureModel: ObservableObject {
     // MARK: Résultats
 
     var hasLiDAR: Bool { ARWorldTrackingConfiguration.supportsSceneReconstruction(.mesh) }
-    var area: Double { mode == .scan ? Calc.area(basePoints) : Calc.area(contour) }
-    var perimeter: Double { mode == .scan ? Calc.perimeter(basePoints) : Calc.perimeter(contour) }
+    /// Contour vu en plan, relatif au premier point : nettoyé, orienté (murs droits) et équerré si demandé.
+    var planContour: (points: [SIMD2<Double>], rotation: Double, fixed: Int) {
+        guard let o = contour.first else { return ([], 0, 0) }
+        let raw = contour.map { SIMD2(Double($0.x - o.x), Double($0.z - o.z)) }
+        let c = Geo2.clean(raw)
+        if squareCorners { return Geo2.square(c) }
+        let rot = -Geo2.dominantAngle(c)
+        return (Geo2.rotate(c, by: rot), rot, 0)
+    }
+    var rawArea: Double { Calc.area(contour) }
+    var area: Double { mode == .scan ? Calc.area(basePoints) : Geo2.area(planContour.points) }
+    var perimeter: Double { mode == .scan ? Calc.perimeter(basePoints) : Geo2.perimeter(planContour.points) }
     var refY: Float? { Calc.meanHeight(contour) }
 
     /// Hauteur verticale de chaque paire de points (1-2, 3-4…).
@@ -321,6 +332,13 @@ final class MeasureModel: ObservableObject {
             for i in 0..<segs {
                 let a = contour[i], b = contour[(i + 1) % n]
                 add("c\(i)", (a + b) / 2, Fmt.len(Calc.distance(a, b), imperial: imperial), jaune)
+            }
+        }
+        // Angle de chaque coin du contour : vert si d'équerre (±1,5°), orange sinon
+        if contour.count >= 3 && (mode == .contour || mode == .depth) {
+            let p2 = contour.map { SIMD2(Double($0.x), Double($0.z)) }
+            for (i, a) in Geo2.cornerAngles(p2).enumerated() where a < 175 {
+                add("a\(i)", contour[i] + SIMD3<Float>(0, 0.04, 0), "\(Fmt.num(a, 1))°", abs(a - 90) < 1.5 ? .green : .orange)
             }
         }
         let nb = basePoints.count

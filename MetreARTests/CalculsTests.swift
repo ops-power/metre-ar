@@ -150,4 +150,44 @@ final class CalculsTests: XCTestCase {
         XCTAssertEqual(PlanScale.gridStep(50), 0.25)  // 0,25 m = 14,2 pt
         XCTAssertEqual(PlanScale.gridStep(200), 1)    // 1 m = 14,2 pt
     }
+
+    // MARK: Équerrage
+
+    func testOrientationDuContour() {
+        let r: [SIMD2<Double>] = [[0, 0], [4, 0], [4, 3], [0, 3]]
+        let tourne = Geo2.rotate(r, by: 20 * .pi / 180)
+        XCTAssertEqual(Geo2.dominantAngle(tourne) * 180 / .pi, 20, accuracy: 0.01)
+        XCTAssertEqual(Geo2.dominantAngle(r), 0, accuracy: 1e-9)
+    }
+
+    func testEquerrageRectangleImparfait() {
+        // Rectangle 4 × 3 m mesuré avec quelques centimètres d'erreur, et tourné de 12°
+        let mesure: [SIMD2<Double>] = Geo2.rotate([[0, 0], [4.02, 0.06], [3.98, 3.04], [-0.03, 2.97]], by: 12 * .pi / 180)
+        let r = Geo2.square(mesure)
+        for a in Geo2.cornerAngles(r.points) { XCTAssertEqual(a, 90, accuracy: 0.01) }
+        XCTAssertEqual(Geo2.area(r.points), 12, accuracy: 0.15)
+        XCTAssertEqual(r.fixed, 4) // écarts de 0,09° à 0,42°
+    }
+
+    func testEquerrageGardeLesCoinsEnBiais() {
+        // Forme avec un coin coupé à 45° : ce côté doit rester en biais
+        let p: [SIMD2<Double>] = [[0, 0], [5, 0.05], [5.02, 3], [2, 3], [0, 1]]
+        let r = Geo2.square(p)
+        let angles = Geo2.cornerAngles(r.points)
+        XCTAssertEqual(angles.filter { abs($0 - 90) < 0.01 }.count, 3)
+        XCTAssertEqual(angles.filter { abs($0 - 135) < 3 }.count, 2)
+    }
+
+    func testEquerrageFormeEnL() {
+        let l: [SIMD2<Double>] = [[0, 0], [4, 0.04], [4.03, 2], [2, 1.97], [2.04, 5], [0.02, 5.03]]
+        let r = Geo2.square(l)
+        for a in Geo2.cornerAngles(r.points) { XCTAssertTrue(abs(a - 90) < 0.01 || abs(a - 270) < 0.01 || abs(a - 90) < 0.01) }
+        XCTAssertEqual(Geo2.area(r.points), 14, accuracy: 0.25)
+    }
+
+    func testNettoyagePointsDoublesEtAlignes() {
+        let p: [SIMD2<Double>] = [[0, 0], [0.01, 0], [2, 0], [4, 0.02], [4, 3], [0, 3]]
+        let c = Geo2.clean(p)
+        XCTAssertEqual(c.count, 4)
+    }
 }

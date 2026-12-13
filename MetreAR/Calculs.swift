@@ -283,3 +283,108 @@ enum PlanScale {
         return [0.1, 0.25, 0.5, 1, 2, 5, 10, 20, 50, 100].first(where: { $0 * ppm >= 14 }) ?? 100
     }
 }
+
+// MARK: - Équerrage d'un contour (vue en plan)
+
+enum Geo2 {
+    typealias P = SIMD2<Double>
+
+    static func area(_ p: [P]) -> Double {
+        guard p.count >= 3 else { return 0 }
+        var s = 0.0
+        for i in 0..<p.count { let a = p[i], b = p[(i + 1) % p.count]; s += a.x * b.y - b.x * a.y }
+        return abs(s) / 2
+    }
+
+    static func perimeter(_ p: [P]) -> Double {
+        guard p.count >= 2 else { return 0 }
+        var s = 0.0
+        for i in 0..<(p.count - 1) { s += simd_distance(p[i], p[i + 1]) }
+        if p.count >= 3 { s += simd_distance(p[p.count - 1], p[0]) }
+        return s
+    }
+
+    /// Direction principale des murs (radians, entre -45° et 45°) : moyenne des angles des côtés
+    /// modulo 90°, pondérée par leur longueur.
+    static func dominantAngle(_ p: [P]) -> Double {
+        guard p.count >= 2 else { return 0 }
+        var c = 0.0, s = 0.0
+        let n = p.count >= 3 ? p.count : p.count - 1
+        for i in 0..<n {
+            let d = p[(i + 1) % p.count] - p[i]
+            let l = simd_length(d)
+            guard l > 1e-9 else { continue }
+            let a = atan2(d.y, d.x)
+            c += l * cos(4 * a); s += l * sin(4 * a)
+        }
+        return atan2(s, c) / 4
+    }
+
+    static func rotate(_ p: [P], by a: Double) -> [P] {
+        let c = cos(a), s = sin(a)
+        return p.map { P($0.x * c - $0.y * s, $0.x * s + $0.y * c) }
+    }
+
+    /// Angle intérieur (degrés) à chaque sommet d'un contour fermé.
+    static func cornerAngles(_ p: [P]) -> [Double] {
+        guard p.count >= 3 else { return [] }
+        return p.indices.map { i in
+            let a = p[(i - 1 + p.count) % p.count] - p[i], b = p[(i + 1) % p.count] - p[i]
+            let la = simd_length(a), lb = simd_length(b)
+            guard la > 1e-9, lb > 1e-9 else { return 180 }
+            return acos(max(-1, min(1, simd_dot(a, b) / (la * lb)))) * 180 / .pi
+        }
+    }
+
+    /// Retire les points en double (moins de `minDist` m) et les points presque alignés (moins de `minTurn`°).
+    static func clean(_ input: [P], minDist: Double = 0.05, minTurn: Double = 4) -> [P] {
+        var p = [P]()
+        for q in input where p.last.map({ simd_distance($0, q) >= minDist }) ?? true { p.append(q) }
+        if p.count >= 3, simd_distance(p[0], p[p.count - 1]) < minDist { p.removeLast() }
+        var changed = true
+        while changed && p.count > 3 {
+            changed = false
+            for i in p.indices {
+                let ang = cornerAngles(p)[i]
+                if ang > 180 - minTurn {
+                    p.remove(at: i); changed = true; break
+                }
+            }
+        }
+        return p
+    }
+
+    /// Oriente le contour (murs principaux droits) puis redresse les côtés à moins de `tolerance`°
+    /// de l'horizontale ou de la verticale. Les côtés vraiment en biais sont conservés.
+    /// Renvoie les points orientés, l'angle de rotation appliqué et le nombre de coins redressés.
+    static func square(_ input: [P], tolerance: Double = 8) -> (points: [P], rotation: Double, fixed: Int) {
+        let rot = -dominantAngle(input)
+        var p = rotate(input, by: rot)
+        guard p.count >= 3 else { return (p, rot, 0) }
+        let before = cornerAngles(p)
+        let n = p.count
+        var px = Array(0..<n), pz = Array(0..<n)
+        func find(_ a: inout [Int], _ i: Int) -> Int { var i = i; while a[i] != i { a[i] = a[a[i]]; i = a[i] }; return i }
+        for i in 0..<n {
+            let j = (i + 1) % n
+            let d = p[j] - p[i]
+            var a = abs(atan2(d.y, d.x) * 180 / .pi)
+            if a > 90 { a = 180 - a }                       // 0 = horizontal, 90 = vertical
+            if a <= tolerance { let ri = find(&pz, i), rj = find(&pz, j); pz[ri] = rj }       // même z
+            else if a >= 90 - tolerance { let ri = find(&px, i), rj = find(&px, j); px[ri] = rj } // même x
+        }
+        var sx = [Int: (Double, Int)](), sz = [Int: (Double, Int)]()
+        for i in 0..<n {
+            let rx = find(&px, i), rz = find(&pz, i)
+            sx[rx, default: (0, 0)].0 += p[i].x; sx[rx, default: (0, 0)].1 += 1
+            sz[rz, default: (0, 0)].0 += p[i].y; sz[rz, default: (0, 0)].1 += 1
+        }
+        for i in 0..<n {
+            let ax = sx[find(&px, i)]!, az = sz[find(&pz, i)]!
+            p[i] = P(ax.0 / Double(ax.1), az.0 / Double(az.1))
+        }
+        let after = cornerAngles(p)
+        let fixed = zip(before, after).filter { abs($0.0 - 90) > 0.05 && abs($0.1 - 90) < 0.01 }.count
+        return (p, rot, fixed)
+    }
+}
