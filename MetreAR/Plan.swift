@@ -39,6 +39,7 @@ enum PlanKind: String, CaseIterable, Identifiable {
     case excavation = "Plan d'excavation"
     case overview = "Plan d'ensemble"
     case quantities = "Bordereau de quantités"
+    case photos = "Rapport photos"
     case report = "Rapport complet"
     var id: String { rawValue }
 
@@ -49,6 +50,7 @@ enum PlanKind: String, CaseIterable, Identifiable {
         case .excavation: return "arrow.down.to.line"
         case .overview: return "square.grid.2x2"
         case .quantities: return "tablecells"
+        case .photos: return "photo.on.rectangle"
         case .report: return "doc.richtext"
         }
     }
@@ -58,7 +60,8 @@ enum PlanKind: String, CaseIterable, Identifiable {
         case .excavation: return "Une mesure : contour, points de profondeur numérotés, tableau des profondeurs et volume."
         case .overview: return "Toutes les mesures du projet à la même échelle, sur une ou plusieurs pages."
         case .quantities: return "Tableau de toutes les mesures avec aires, profondeurs, volumes, commande et tonnes."
-        case .report: return "Page de garde, plan d'ensemble, chaque plan et bordereau de quantités, dans un seul PDF."
+        case .photos: return "Photos du chantier par étape : avant, en cours et terminé, 6 par page avec leur date."
+        case .report: return "Page de garde, plan d'ensemble, chaque plan, bordereau de quantités et photos, dans un seul PDF."
         }
     }
 }
@@ -441,6 +444,49 @@ struct QuantitiesPage: View {
     }
 }
 
+// MARK: - Photos du chantier
+
+struct PhotosPage: View {
+    let client: Client?
+    let project: Project
+    let stage: PhotoStage
+    let items: [ProjectPhoto]
+    let load: (ProjectPhoto) -> UIImage?   // chargée seulement quand la page est dessinée
+    let page: Int
+    let pages: Int
+
+    var body: some View {
+        PageFrame(title: "Photos du chantier", subtitle: stage.rawValue, client: client, project: project, page: page, pages: pages) {
+            VStack(spacing: 10) {
+                ForEach(0..<3, id: \.self) { r in
+                    HStack(spacing: 10) {
+                        ForEach(0..<2, id: \.self) { c in
+                            let i = r * 2 + c
+                            if i < items.count {
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Group {
+                                        if let img = load(items[i]) {
+                                            Image(uiImage: img).resizable().scaledToFill()
+                                        } else {
+                                            Color.gray.opacity(0.15)
+                                        }
+                                    }
+                                    .frame(width: 265, height: 190)
+                                    .clipped()
+                                    .overlay(Rectangle().stroke(Color.black.opacity(0.3), lineWidth: 0.5))
+                                    Text(items[i].date.formatted(date: .long, time: .shortened)).font(.system(size: 8))
+                                }
+                            } else {
+                                Color.clear.frame(width: 265, height: 200)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Page de garde du rapport
 
 struct CoverPage: View {
@@ -457,7 +503,8 @@ struct CoverPage: View {
             VStack(alignment: .leading, spacing: 18) {
                 block("Client", [client.name, client.address, client.phone, client.email])
                 block("Chantier", [project.site.isEmpty ? client.address : project.site,
-                                   "Projet créé le \(project.created.formatted(date: .long, time: .omitted))"])
+                                   "Projet créé le \(project.created.formatted(date: .long, time: .omitted))",
+                                   project.completedAt.map { "Terminé le \($0.formatted(date: .long, time: .omitted))" } ?? "En cours"])
                 block("Résumé", [
                     "\(project.measures.count) mesure\(project.measures.count > 1 ? "s" : "")",
                     "Aire totale : \(options.units.area(project.totalArea))",
@@ -486,7 +533,8 @@ struct CoverPage: View {
 enum PlanDocs {
     static func drawable(_ p: Project) -> [SavedMeasure] { p.measures.filter { ($0.outline?.count ?? 0) >= 2 } }
 
-    static func pages(kind: PlanKind, client: Client, project: Project, measureID: UUID?, options: PlanOptions) -> [AnyView] {
+    static func pages(kind: PlanKind, client: Client, project: Project, measureID: UUID?, options: PlanOptions,
+                      photo: @escaping (ProjectPhoto) -> UIImage? = { _ in nil }) -> [AnyView] {
         var makers: [(Int, Int) -> AnyView] = []
         let draw = drawable(project)
 
@@ -526,7 +574,21 @@ enum PlanDocs {
             }
         }
 
+        func photoPages() {
+            for stage in PhotoStage.allCases {
+                let list = project.photos(stage)
+                for start in stride(from: 0, to: list.count, by: 6) {
+                    let chunk = Array(list[start..<min(list.count, start + 6)])
+                    makers.append { p, t in
+                        AnyView(PhotosPage(client: client, project: project, stage: stage, items: chunk, load: photo, page: p, pages: t))
+                    }
+                }
+            }
+        }
+
         switch kind {
+        case .photos:
+            photoPages()
         case .cote:
             draw.filter { $0.id == measureID }.forEach { measurePage($0, excavation: false) }
         case .excavation:
@@ -540,12 +602,14 @@ enum PlanDocs {
             if !draw.isEmpty { contents.append("Plan d'ensemble") }
             contents += draw.map { "\(($0.depthMarks ?? []).isEmpty ? "Plan coté" : "Plan d'excavation") : \($0.name)" }
             if !project.measures.isEmpty { contents.append("Bordereau de quantités") }
+            if !(project.photos ?? []).isEmpty { contents.append("Photos du chantier (\((project.photos ?? []).count))") }
             makers.append { p, t in
                 AnyView(CoverPage(client: client, project: project, options: options, contents: contents, page: p, pages: t))
             }
             overview()
             draw.forEach { measurePage($0, excavation: !($0.depthMarks ?? []).isEmpty) }
             quantities()
+            photoPages()
         }
         let total = makers.count
         return makers.enumerated().map { $0.element($0.offset + 1, total) }
@@ -627,14 +691,18 @@ struct PlansView: View {
     }
 
     private struct Key: Hashable {
-        let project: UUID?, kind: PlanKind, measure: UUID?, options: PlanOptions, count: Int
+        let project: UUID?, kind: PlanKind, measure: UUID?, options: PlanOptions, count: Int, photos: Int
     }
 
     var body: some View {
         if let client = store.client(clientID) {
             let project = client.projects.first { $0.id == projectID } ?? client.projects.first
             let draw = project.map(PlanDocs.drawable) ?? []
-            let pages = project.map { PlanDocs.pages(kind: kind, client: client, project: $0, measureID: measureID, options: options) } ?? []
+            let pages = project.map {
+                PlanDocs.pages(kind: kind, client: client, project: $0, measureID: measureID, options: options) { ph in
+                    UIImage(contentsOfFile: store.photoURL(ph).path)?.preparingThumbnail(of: CGSize(width: 1000, height: 1000))
+                }
+            } ?? []
             Form {
                 if client.projects.isEmpty {
                     Text("Ce client n'a pas encore de projet. Créez un projet et ajoutez des mesures.").foregroundStyle(.secondary)
@@ -712,7 +780,7 @@ struct PlansView: View {
                 if measureID == nil { measureID = draw.first?.id }
             }
             .onChange(of: projectID) { measureID = (store.client(clientID)?.projects.first { $0.id == projectID }).map(PlanDocs.drawable)?.first?.id }
-            .task(id: Key(project: project?.id, kind: kind, measure: measureID, options: options, count: project?.measures.count ?? 0)) {
+            .task(id: Key(project: project?.id, kind: kind, measure: measureID, options: options, count: project?.measures.count ?? 0, photos: project?.photos?.count ?? 0)) {
                 url = nil
                 guard let project, !pages.isEmpty else { return }
                 url = PlanPDF.make(pages: pages, fileName: "\(kind.rawValue)-\(project.number).pdf")

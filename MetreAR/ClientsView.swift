@@ -23,6 +23,15 @@ struct ClientsView: View {
                         }
                     }
                 }
+                if query.isEmpty, !store.ongoingProjects.isEmpty {
+                    Section("Projets en cours (\(store.ongoingProjects.count))") {
+                        ForEach(store.ongoingProjects.filter { $0.project.id != store.activeProjectID }.prefix(8), id: \.project.id) { item in
+                            NavigationLink { ProjectDetailView(store: store, projectID: item.project.id) } label: {
+                                ProjectRow(client: item.client, project: item.project)
+                            }
+                        }
+                    }
+                }
                 if !r.projects.isEmpty {
                     Section("Projets trouvés") {
                         ForEach(r.projects, id: \.project.id) { item in
@@ -104,7 +113,13 @@ struct ProjectRow: View {
     var showClient = true
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text("\(project.number) · \(project.name)").font(.headline)
+            HStack(spacing: 6) {
+                Text("\(project.number) · \(project.name)").font(.headline)
+                if project.isDone {
+                    Label("Terminé", systemImage: "checkmark.seal.fill").labelStyle(.titleAndIcon)
+                        .font(.caption2.weight(.semibold)).foregroundStyle(.green)
+                }
+            }
             Text([showClient ? client.name : nil, project.site.isEmpty ? nil : project.site].compactMap { $0 }.joined(separator: " · "))
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
             Text("\(project.measures.count) mesure\(project.measures.count > 1 ? "s" : "") · \(Fmt.num(project.totalVolume)) m³")
@@ -298,6 +313,7 @@ struct ProjectDetailView: View {
     @State private var editing = false
     @State private var task: MeasureTask?
     @State private var manualEntry = false
+    @State private var confirmFinish = false
 
     var body: some View {
         if let r = store.project(projectID) {
@@ -309,7 +325,10 @@ struct ProjectDetailView: View {
                     if !p.site.isEmpty, let u = mapsURL(p.site) {
                         Link(destination: u) { Label(p.site, systemImage: "mappin.and.ellipse") }
                     }
-                    if store.activeProjectID == p.id {
+                    if let done = p.completedAt {
+                        Label("Projet terminé le \(done.formatted(date: .long, time: .omitted))", systemImage: "checkmark.seal.fill")
+                            .foregroundStyle(.green)
+                    } else if store.activeProjectID == p.id {
                         Label("Projet actif : les nouvelles mesures vont ici", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.green)
                     } else {
@@ -319,7 +338,11 @@ struct ProjectDetailView: View {
                     }
                 }
                 Section("Mesures") {
-                    AddMeasureMenu(pick: { task = $0 }, manual: { manualEntry = true })
+                    if p.isDone {
+                        Text("Projet terminé : rouvrez-le pour ajouter des mesures.").font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        AddMeasureMenu(pick: { task = $0 }, manual: { manualEntry = true })
+                    }
                     if p.measures.isEmpty {
                         Text("Aucune mesure. Activez ce projet, mesurez, puis « Enregistrer » dans Résultats.")
                             .foregroundStyle(.secondary)
@@ -331,6 +354,13 @@ struct ProjectDetailView: View {
                     }
                     .onDelete { store.deleteMeasures(projectID: p.id, at: $0) }
                 }
+                Section("Photos du projet") {
+                    NavigationLink {
+                        ProjectPhotosView(store: store, projectID: p.id, stage: p.isDone ? .done : .progress)
+                    } label: {
+                        ProjectPhotosRow(store: store, project: p)
+                    }
+                }
                 ImportedPlansSection(store: store, projectID: p.id)
                 if !p.measures.isEmpty {
                     Section("Total") {
@@ -341,8 +371,36 @@ struct ProjectDetailView: View {
                     }
                     .monospacedDigit()
                 }
+                Section {
+                    if p.isDone {
+                        Button { store.setDone(false, projectID: p.id) } label: {
+                            Label("Rouvrir le projet", systemImage: "arrow.uturn.backward.circle")
+                        }
+                    } else {
+                        Button { confirmFinish = true } label: {
+                            Label("Terminer le projet en cours", systemImage: "checkmark.seal.fill")
+                                .font(.headline)
+                                .frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.green)
+                        .listRowBackground(Color.clear)
+                    }
+                } footer: {
+                    if !p.isDone {
+                        Text("Le projet sera marqué terminé avec la date du jour. Vous pourrez encore y ajouter des photos et le rouvrir au besoin.")
+                    }
+                }
             }
             .navigationTitle(p.number)
+            .confirmationDialog("Terminer le projet \(p.number) ?", isPresented: $confirmFinish, titleVisibility: .visible) {
+                Button("Terminer le projet") { store.setDone(true, projectID: p.id) }
+                Button("Annuler", role: .cancel) {}
+            } message: {
+                Text(p.photos(.done).isEmpty
+                     ? "Aucune photo « Terminé » pour l'instant : pensez à photographier le résultat final."
+                     : "\(p.photos(.done).count) photo(s) du résultat final enregistrée(s).")
+            }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     NavigationLink { PlansView(store: store, clientID: c.id, projectID: p.id) } label: {

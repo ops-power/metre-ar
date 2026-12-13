@@ -35,6 +35,26 @@ struct ImportedPlan: Identifiable, Codable, Hashable {
     var date = Date()
 }
 
+/// Étape d'une photo de chantier.
+enum PhotoStage: String, Codable, CaseIterable, Identifiable {
+    case before = "Avant", progress = "En cours", done = "Terminé"
+    var id: String { rawValue }
+    var icon: String {
+        switch self {
+        case .before: return "camera"
+        case .progress: return "hammer"
+        case .done: return "checkmark.seal"
+        }
+    }
+}
+
+struct ProjectPhoto: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var fileName: String
+    var stage: PhotoStage
+    var date = Date()
+}
+
 struct Project: Identifiable, Codable {
     var id = UUID()
     var number: String
@@ -43,6 +63,11 @@ struct Project: Identifiable, Codable {
     var created = Date()
     var measures: [SavedMeasure] = []
     var plans: [ImportedPlan]? = nil   // optionnel : absent des projets créés avant l'import
+    var photos: [ProjectPhoto]? = nil
+    var completedAt: Date? = nil       // date de fin ; nil = projet en cours
+
+    var isDone: Bool { completedAt != nil }
+    func photos(_ stage: PhotoStage) -> [ProjectPhoto] { (photos ?? []).filter { $0.stage == stage } }
 
     var totalArea: Double { measures.map(\.area).reduce(0, +) }
     var totalVolume: Double { measures.map(\.volume).reduce(0, +) }
@@ -255,7 +280,45 @@ final class ClientStore: ObservableObject {
 
     private func removePlans(_ p: Project) {
         for plan in p.plans ?? [] { try? FileManager.default.removeItem(at: url(of: plan)) }
+        for ph in p.photos ?? [] { try? FileManager.default.removeItem(at: dir.appendingPathComponent(ph.fileName)) }
     }
+
+    // MARK: Photos de chantier
+
+    /// Ajoute une photo de chantier (réduite à 2400 px de côté pour économiser l'espace).
+    func addPhoto(_ img: UIImage, stage: PhotoStage, to projectID: UUID) {
+        guard let l = locate(projectID) else { return }
+        let side = max(img.size.width, img.size.height)
+        let small = side > 2400
+            ? (img.preparingThumbnail(of: CGSize(width: img.size.width * 2400 / side, height: img.size.height * 2400 / side)) ?? img)
+            : img
+        guard let name = savePhoto(small) else { return }
+        clients[l.c].projects[l.p].photos = (clients[l.c].projects[l.p].photos ?? []) + [ProjectPhoto(fileName: name, stage: stage)]
+    }
+
+    func move(photo: ProjectPhoto, to stage: PhotoStage, in projectID: UUID) {
+        guard let l = locate(projectID), let i = clients[l.c].projects[l.p].photos?.firstIndex(where: { $0.id == photo.id }) else { return }
+        clients[l.c].projects[l.p].photos?[i].stage = stage
+    }
+
+    func delete(photo: ProjectPhoto, in projectID: UUID) {
+        guard let l = locate(projectID) else { return }
+        try? FileManager.default.removeItem(at: dir.appendingPathComponent(photo.fileName))
+        clients[l.c].projects[l.p].photos?.removeAll { $0.id == photo.id }
+    }
+
+    func photoURL(_ photo: ProjectPhoto) -> URL { dir.appendingPathComponent(photo.fileName) }
+
+    // MARK: État du projet
+
+    /// Termine (ou rouvre) un projet. Un projet terminé n'est plus le projet actif.
+    func setDone(_ done: Bool, projectID: UUID) {
+        guard let l = locate(projectID) else { return }
+        clients[l.c].projects[l.p].completedAt = done ? .now : nil
+        if done && activeProjectID == projectID { activeProjectID = nil }
+    }
+
+    var ongoingProjects: [(client: Client, project: Project)] { allProjects.filter { !$0.project.isDone } }
 
     // MARK: Photos
 
