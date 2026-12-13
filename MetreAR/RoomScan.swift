@@ -1,5 +1,6 @@
 import SwiftUI
 import RoomPlan
+import simd
 
 /// Résultat d'un scan de pièce, converti en données de l'app.
 struct RoomResult: Identifiable {
