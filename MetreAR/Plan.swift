@@ -71,6 +71,7 @@ func kindLabel(_ m: SavedMeasure) -> String {
     case "scan": return "Scan tas"
     case "hauteur": return "Hauteurs"
     case "manuel": return "Saisie"
+    case "piece": return "Pièce 3D"
     default: return "Surface"
     }
 }
@@ -146,7 +147,10 @@ struct MeasurePlanPage: View {
     var page = 1
     var pages = 1
 
-    private var box: CGSize { CGSize(width: 540, height: excavation ? 430 : 500) }
+    private var box: CGSize {
+        let extra = (excavation ? 1 : 0) + ((measure.openings ?? []).isEmpty ? 0 : 1)
+        return CGSize(width: 540, height: extra == 0 ? 500 : (extra == 1 ? 430 : 370))
+    }
     private var extent: (w: Double, h: Double) { outlineExtent(measure) }
     private var scaleN: Int { PlanScale.best(width: extent.w, height: extent.h, boxW: box.width - 80, boxH: box.height - 80) }
     private var marks: [DepthMark] { measure.depthMarks ?? [] }
@@ -180,6 +184,23 @@ struct MeasurePlanPage: View {
                 .font(.system(size: 9))
             }
 
+            if let ops = measure.openings, !ops.isEmpty {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Portes, fenêtres et ouvertures\(measure.wallHeight.map { " · murs de \(options.units.len($0))" } ?? "")")
+                        .font(.system(size: 10, weight: .bold))
+                    let lines = ops.enumerated().map { i, o -> String in
+                        let n = ops[..<i].filter { $0.type == o.type }.count + 1
+                        return "\(o.prefix)\(n) \(o.label) : \(options.units.len(o.width)) × \(options.units.len(o.height))" + (o.sill > 0.05 ? ", allège \(options.units.len(o.sill))" : "")
+                    }
+                    ForEach(0..<Int(ceil(Double(lines.count) / 2)), id: \.self) { r in
+                        HStack(spacing: 12) {
+                            ForEach(r * 2..<min(lines.count, r * 2 + 2), id: \.self) { Text(lines[$0]).frame(width: 260, alignment: .leading) }
+                        }
+                    }
+                    .font(.system(size: 8))
+                    Text("Murs nets (sans ouvertures) : \(options.units.area(measure.netWallArea))").font(.system(size: 8, weight: .semibold))
+                }
+            }
             if excavation {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("Points de profondeur").font(.system(size: 10, weight: .bold))
@@ -207,14 +228,15 @@ struct MeasurePlanPage: View {
 }
 
 /// Contour et points de profondeur tournés pour que les murs principaux soient droits sur la page.
-func orientedGeometry(_ m: SavedMeasure) -> (pts: [PlanPoint], marks: [DepthMark]) {
-    let marks = m.depthMarks ?? []
-    guard let o = m.outline, o.count >= 2, !m.isCircle else { return (m.outline ?? [], marks) }
+func orientedGeometry(_ m: SavedMeasure) -> (pts: [PlanPoint], marks: [DepthMark], openings: [Opening]) {
+    let marks = m.depthMarks ?? [], ops = m.openings ?? []
+    guard let o = m.outline, o.count >= 2, !m.isCircle else { return (m.outline ?? [], marks, ops) }
     let a = -Geo2.dominantAngle(o.map { SIMD2($0.x, $0.z) })
-    guard abs(a) > 0.002 else { return (o, marks) }
+    guard abs(a) > 0.002 else { return (o, marks, ops) }
     func r(_ x: Double, _ z: Double) -> SIMD2<Double> { Geo2.rotate([SIMD2(x, z)], by: a)[0] }
     return (o.map { let q = r($0.x, $0.z); return PlanPoint(x: q.x, z: q.y) },
-            marks.map { let q = r($0.x, $0.z); return DepthMark(x: q.x, z: q.y, d: $0.d) })
+            marks.map { let q = r($0.x, $0.z); return DepthMark(x: q.x, z: q.y, d: $0.d) },
+            ops.map { var n = $0; let q = r($0.x, $0.z); n.x = q.x; n.z = q.y; n.angle = $0.angle + a; return n })
 }
 
 func outlineExtent(_ m: SavedMeasure) -> (w: Double, h: Double) {
@@ -302,6 +324,40 @@ struct PlanDrawing: View {
                     let dl = max(hypot(dx, dz), 1e-9); dx /= dl; dz /= dl
                     let letter = i < 26 ? String(UnicodeScalar(65 + i)!) : "\(i + 1)"
                     ctx.draw(Text(letter).font(.system(size: 8, weight: .bold)), at: CGPoint(x: q.x + dx * 9, y: q.y + dz * 9))
+                }
+            }
+            // Portes (brun), fenêtres (bleu double trait), ouvertures (orange pointillé)
+            var opCount = [String: Int]()
+            for o in geo.openings {
+                opCount[o.type, default: 0] += 1
+                let c = P(o.x, o.z)
+                let dx = cos(o.angle), dz = sin(o.angle)
+                let half = o.width / 2 * ppm
+                let p1 = CGPoint(x: c.x - dx * half, y: c.y - dz * half), p2 = CGPoint(x: c.x + dx * half, y: c.y + dz * half)
+                var gap = Path(); gap.move(to: p1); gap.addLine(to: p2)
+                ctx.stroke(gap, with: .color(.white), lineWidth: compact ? 3 : 5)
+                switch o.type {
+                case "porte":
+                    ctx.stroke(gap, with: .color(Color(red: 0.55, green: 0.34, blue: 0.18)), lineWidth: compact ? 1.2 : 2)
+                    var arc = Path()
+                    arc.addArc(center: p1, radius: o.width * ppm, startAngle: .radians(atan2(dz, dx)),
+                               endAngle: .radians(atan2(dz, dx) - .pi / 2), clockwise: true)
+                    ctx.stroke(arc, with: .color(Color(red: 0.55, green: 0.34, blue: 0.18).opacity(0.6)), lineWidth: 0.6)
+                case "fenetre":
+                    for off in [-1.5, 1.5] {
+                        var l = Path()
+                        l.move(to: CGPoint(x: p1.x - dz * off, y: p1.y + dx * off)); l.addLine(to: CGPoint(x: p2.x - dz * off, y: p2.y + dx * off))
+                        ctx.stroke(l, with: .color(.blue), lineWidth: 0.8)
+                    }
+                default:
+                    ctx.stroke(gap, with: .color(.orange), style: StrokeStyle(lineWidth: 1.2, dash: [3, 2]))
+                }
+                if !compact {
+                    var ox = c.x - P(cx, cz).x, oz = c.y - P(cx, cz).y
+                    let ol = max(hypot(ox, oz), 1e-9); ox /= ol; oz /= ol
+                    label("\(o.prefix)\(opCount[o.type]!) \(Fmt.num(o.width))×\(Fmt.num(o.height))",
+                          at: CGPoint(x: c.x - ox * 14, y: c.y - oz * 14),
+                          color: o.type == "fenetre" ? .blue : (o.type == "porte" ? Color(red: 0.45, green: 0.25, blue: 0.1) : .orange))
                 }
             }
             if showDepths {
@@ -681,13 +737,18 @@ struct PlanScreen: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    if m.canShow3D {
+                        NavigationLink { Room3DView(store: store, projectID: projectID, measureID: measureID) } label: {
+                            Label("3D", systemImage: "cube")
+                        }
+                    }
                     if m.canSquare {
                         Button { confirmSquare = true } label: { Label("Équerrer", systemImage: "square.on.square.dashed") }
                     }
                     if let url { ShareLink(item: url) { Label("Plan PDF", systemImage: "square.and.arrow.up") } }
                 }
             }
-            .task(id: m.area) {
+            .task(id: "\(m.area)-\(m.openings?.count ?? 0)-\(m.wallHeight ?? 0)") {
                 url = PlanPDF.make(pages: [page], fileName: "Plan-\(r.project.number)-\(m.name).pdf")
             }
             .confirmationDialog("Équerrer ce contour ?", isPresented: $confirmSquare, titleVisibility: .visible) {

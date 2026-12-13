@@ -1,0 +1,276 @@
+import SwiftUI
+import SceneKit
+
+/// Construit la scène 3D d'une mesure : plancher jaune, murs, portes et fenêtres avec leurs dimensions.
+enum RoomScene {
+    static let floorColor = UIColor(red: 1, green: 0.88, blue: 0.35, alpha: 1)
+
+    static func make(_ m: SavedMeasure) -> SCNScene {
+        let scene = SCNScene()
+        let pts = m.outline ?? []
+        let h = m.wallHeight ?? 2.44
+        guard pts.count >= 3 else { return scene }
+
+        // Plancher (SCNShape est dessiné dans le plan x-y : on le couche à l'horizontale)
+        let path = UIBezierPath()
+        path.move(to: CGPoint(x: pts[0].x, y: -pts[0].z))
+        for p in pts.dropFirst() { path.addLine(to: CGPoint(x: p.x, y: -p.z)) }
+        path.close()
+        path.flatness = 0.001
+        let floor = SCNShape(path: path, extrusionDepth: 0.03)
+        floor.firstMaterial = material(floorColor)
+        let floorNode = SCNNode(geometry: floor)
+        floorNode.eulerAngles.x = -.pi / 2
+        scene.rootNode.addChildNode(floorNode)
+
+        // Murs : une boîte mince par côté du contour
+        for i in 0..<pts.count {
+            let a = pts[i], b = pts[(i + 1) % pts.count]
+            let len = hypot(b.x - a.x, b.z - a.z)
+            guard len > 0.02 else { continue }
+            let wall = SCNBox(width: len, height: h, length: 0.1, chamferRadius: 0)
+            wall.firstMaterial = material(UIColor(white: 0.92, alpha: 1), transparency: 0.55)
+            let node = SCNNode(geometry: wall)
+            node.position = SCNVector3((a.x + b.x) / 2, h / 2, (a.z + b.z) / 2)
+            node.eulerAngles.y = Float(-atan2(b.z - a.z, b.x - a.x))
+            scene.rootNode.addChildNode(node)
+            // Arête du haut, plus foncée, pour bien lire la forme
+            let top = SCNBox(width: len, height: 0.02, length: 0.11, chamferRadius: 0)
+            top.firstMaterial = material(UIColor(white: 0.45, alpha: 1))
+            let topNode = SCNNode(geometry: top)
+            topNode.position = SCNVector3((a.x + b.x) / 2, h, (a.z + b.z) / 2)
+            topNode.eulerAngles = node.eulerAngles
+            scene.rootNode.addChildNode(topNode)
+        }
+
+        // Portes, fenêtres et ouvertures, avec leurs dimensions
+        var count = [String: Int]()
+        for o in m.openings ?? [] {
+            count[o.type, default: 0] += 1
+            let color: UIColor = o.type == "porte" ? UIColor(red: 0.55, green: 0.34, blue: 0.18, alpha: 1)
+                : (o.type == "fenetre" ? UIColor(red: 0.35, green: 0.65, blue: 0.95, alpha: 1) : UIColor.systemOrange)
+            let box = SCNBox(width: o.width, height: o.height, length: 0.14, chamferRadius: 0)
+            box.firstMaterial = material(color, transparency: o.type == "porte" ? 1 : 0.7)
+            let node = SCNNode(geometry: box)
+            node.position = SCNVector3(o.x, o.sill + o.height / 2, o.z)
+            node.eulerAngles.y = Float(-o.angle)
+            scene.rootNode.addChildNode(node)
+
+            let txt = "\(o.prefix)\(count[o.type]!)  \(Fmt.num(o.width)) × \(Fmt.num(o.height)) m"
+            let label = textNode(txt)
+            label.position = SCNVector3(o.x, o.sill + o.height + 0.18, o.z)
+            scene.rootNode.addChildNode(label)
+        }
+        return scene
+    }
+
+    static func material(_ c: UIColor, transparency: CGFloat = 1) -> SCNMaterial {
+        let m = SCNMaterial()
+        m.diffuse.contents = c
+        m.transparency = transparency
+        m.isDoubleSided = true
+        m.lightingModel = .physicallyBased
+        m.roughness.contents = 0.8
+        return m
+    }
+
+    static func textNode(_ s: String) -> SCNNode {
+        let t = SCNText(string: s, extrusionDepth: 0.5)
+        t.font = UIFont.systemFont(ofSize: 10, weight: .bold)
+        t.flatness = 0.2
+        t.firstMaterial = material(.black)
+        let n = SCNNode(geometry: t)
+        let (minB, maxB) = n.boundingBox
+        n.pivot = SCNMatrix4MakeTranslation((maxB.x - minB.x) / 2 + minB.x, minB.y, 0)
+        n.scale = SCNVector3(0.012, 0.012, 0.012)
+        n.constraints = [SCNBillboardConstraint()]
+        return n
+    }
+
+    /// Caméra en vue plongeante sur l'ensemble de la pièce.
+    static func camera(for m: SavedMeasure) -> SCNNode {
+        let pts = m.outline ?? []
+        let xs = pts.map(\.x), zs = pts.map(\.z)
+        let cx = ((xs.min() ?? 0) + (xs.max() ?? 0)) / 2, cz = ((zs.min() ?? 0) + (zs.max() ?? 0)) / 2
+        let size = max((xs.max() ?? 1) - (xs.min() ?? 0), (zs.max() ?? 1) - (zs.min() ?? 0), 2)
+        let cam = SCNNode()
+        cam.camera = SCNCamera()
+        cam.camera?.zFar = 500
+        cam.position = SCNVector3(cx + size * 0.35, size * 1.1 + (m.wallHeight ?? 2.44), cz + size * 1.0)
+        cam.look(at: SCNVector3(cx, 0, cz))
+        return cam
+    }
+}
+
+struct SceneKitView: UIViewRepresentable {
+    let scene: SCNScene
+    let camera: SCNNode
+
+    func makeUIView(context: Context) -> SCNView {
+        let v = SCNView()
+        v.allowsCameraControl = true
+        v.autoenablesDefaultLighting = true
+        v.antialiasingMode = .multisampling4X
+        v.backgroundColor = .secondarySystemBackground
+        configure(v)
+        return v
+    }
+    func updateUIView(_ v: SCNView, context: Context) {
+        if v.scene !== scene { configure(v) }
+    }
+    private func configure(_ v: SCNView) {
+        scene.rootNode.addChildNode(camera)
+        v.scene = scene
+        v.pointOfView = camera
+    }
+}
+
+/// Écran 3D d'une mesure : modèle, ouvertures, hauteur des murs, surfaces et export.
+struct Room3DView: View {
+    @ObservedObject var store: ClientStore
+    let projectID: UUID
+    let measureID: UUID
+    @State private var addOpening = false
+    @State private var exportURL: URL?
+
+    var body: some View {
+        if let r = store.project(projectID), let m = r.project.measures.first(where: { $0.id == measureID }) {
+            let scene = RoomScene.make(m)
+            VStack(spacing: 0) {
+                SceneKitView(scene: scene, camera: RoomScene.camera(for: m))
+                    .frame(maxHeight: .infinity)
+                    .id("\(m.wallHeight ?? 0)-\(m.openings?.count ?? 0)")
+                    .overlay(alignment: .topLeading) {
+                        Text("Tournez avec un doigt, zoomez en pinçant")
+                            .font(.caption2).padding(6).background(.ultraThinMaterial, in: Capsule()).padding(8)
+                    }
+                List {
+                    Section("Surfaces") {
+                        LabeledContent("Plancher", value: "\(Fmt.num(m.area)) m² · \(Fmt.num(m.area / U.ft2, 1)) pi²")
+                        LabeledContent("Murs (nets, sans ouvertures)", value: "\(Fmt.num(m.netWallArea)) m²")
+                        Stepper(value: Binding(get: { m.wallHeight ?? 2.44 }, set: { v in
+                            var n = m; n.wallHeight = v; store.update(measure: n, in: projectID)
+                        }), in: 1.5...6, step: 0.05) {
+                            LabeledContent("Hauteur des murs", value: "\(Fmt.num(m.wallHeight ?? 2.44)) m · \(Fmt.len(m.wallHeight ?? 2.44, imperial: true))")
+                        }
+                    }
+                    Section("Portes, fenêtres et ouvertures") {
+                        let list = m.openings ?? []
+                        ForEach(Array(list.enumerated()), id: \.element.id) { i, o in
+                            let n = list[..<i].filter { $0.type == o.type }.count + 1
+                            LabeledContent("\(o.prefix)\(n) · \(o.label)",
+                                           value: "\(Fmt.num(o.width)) × \(Fmt.num(o.height)) m" + (o.sill > 0.05 ? " · allège \(Fmt.num(o.sill)) m" : ""))
+                        }
+                        .onDelete { idx in
+                            var n = m; n.openings?.remove(atOffsets: idx); store.update(measure: n, in: projectID)
+                        }
+                        Button { addOpening = true } label: { Label("Ajouter une ouverture", systemImage: "plus") }
+                    }
+                }
+                .frame(height: 330)
+            }
+            .navigationTitle("\(m.name) · 3D")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let exportURL {
+                    ShareLink(item: exportURL) { Label("Modèle 3D", systemImage: "square.and.arrow.up") }
+                }
+            }
+            .task(id: "\(m.wallHeight ?? 0)-\(m.openings?.count ?? 0)") {
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(m.name)-3D.usdz")
+                try? FileManager.default.removeItem(at: url)
+                exportURL = RoomScene.make(m).write(to: url, options: nil, delegate: nil, progressHandler: nil) ? url : nil
+            }
+            .sheet(isPresented: $addOpening) { OpeningForm(store: store, projectID: projectID, measure: m) }
+        } else {
+            Text("Mesure supprimée.").foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Ajout manuel d'une porte, fenêtre ou ouverture sur un mur du contour.
+struct OpeningForm: View {
+    @ObservedObject var store: ClientStore
+    let projectID: UUID
+    let measure: SavedMeasure
+    @State private var type = "porte"
+    @State private var wall = 0
+    @State private var offset = "0,30"
+    @State private var width = "0,91"
+    @State private var height = "2,03"
+    @State private var sill = "0"
+    @Environment(\.dismiss) private var dismiss
+
+    private var pts: [PlanPoint] { measure.outline ?? [] }
+    private func num(_ s: String) -> Double? { Double(s.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) }
+    private func letter(_ i: Int) -> String { i < 26 ? String(UnicodeScalar(65 + i)!) : "\(i + 1)" }
+    private func wallLength(_ i: Int) -> Double {
+        let a = pts[i], b = pts[(i + 1) % pts.count]
+        return hypot(b.x - a.x, b.z - a.z)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Picker("Type", selection: $type) {
+                    Text("Porte").tag("porte"); Text("Fenêtre").tag("fenetre"); Text("Ouverture").tag("ouverture")
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: type) {
+                    switch type {
+                    case "porte": width = "0,91"; height = "2,03"; sill = "0"
+                    case "fenetre": width = "1,20"; height = "1,20"; sill = "0,90"
+                    default: width = "1,50"; height = "2,10"; sill = "0"
+                    }
+                }
+                Section("Emplacement") {
+                    Picker("Mur", selection: $wall) {
+                        ForEach(pts.indices, id: \.self) { i in
+                            Text("\(letter(i))–\(letter((i + 1) % pts.count)) (\(Fmt.num(wallLength(i))) m)").tag(i)
+                        }
+                    }
+                    field("Distance depuis le coin \(letter(wall))", $offset)
+                }
+                Section("Dimensions") {
+                    field("Largeur", $width)
+                    field("Hauteur", $height)
+                    field(type == "fenetre" ? "Allège (bas de la fenêtre)" : "Seuil", $sill)
+                }
+                Section {
+                    Text("Les lettres des coins sont celles du plan coté. Dimensions en mètres.").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .navigationTitle("Ajouter une ouverture")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Annuler") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Ajouter", action: save).disabled(num(width) == nil || num(height) == nil || pts.count < 3)
+                }
+            }
+        }
+    }
+
+    private func field(_ label: String, _ text: Binding<String>) -> some View {
+        HStack {
+            Text(label)
+            Spacer()
+            TextField("0", text: text).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 90)
+            Text("m").foregroundStyle(.secondary)
+        }
+    }
+
+    private func save() {
+        guard let w = num(width), let h = num(height), pts.count >= 3 else { return }
+        let a = pts[wall], b = pts[(wall + 1) % pts.count]
+        let len = max(hypot(b.x - a.x, b.z - a.z), 0.01)
+        let along = min(max((num(offset) ?? 0) + w / 2, w / 2), max(len - w / 2, w / 2))
+        let o = Opening(type: type, x: a.x + (b.x - a.x) / len * along, z: a.z + (b.z - a.z) / len * along,
+                        angle: atan2(b.z - a.z, b.x - a.x), width: w, height: h, sill: max(0, num(sill) ?? 0))
+        var m = measure
+        m.openings = (m.openings ?? []) + [o]
+        if m.wallHeight == nil { m.wallHeight = 2.44 }
+        store.update(measure: m, in: projectID)
+        dismiss()
+    }
+}

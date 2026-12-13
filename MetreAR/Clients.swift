@@ -7,6 +7,21 @@ struct PlanPoint: Codable, Hashable { var x: Double; var z: Double }
 /// Point de profondeur vu en plan, avec sa profondeur (m).
 struct DepthMark: Codable, Hashable { var x: Double; var z: Double; var d: Double }
 
+/// Porte, fenêtre ou ouverture dans un mur (coordonnées du contour enregistré, en mètres).
+struct Opening: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var type: String          // "porte", "fenetre" ou "ouverture"
+    var x: Double             // centre, vu en plan
+    var z: Double
+    var angle: Double         // direction du mur (radians, vue en plan)
+    var width: Double
+    var height: Double
+    var sill: Double          // hauteur du bas de l'ouverture au-dessus du plancher
+
+    var label: String { type == "porte" ? "Porte" : (type == "fenetre" ? "Fenêtre" : "Ouverture") }
+    var prefix: String { type == "porte" ? "Po" : (type == "fenetre" ? "F" : "O") }
+}
+
 struct SavedMeasure: Identifiable, Codable {
     var id = UUID()
     var name: String
@@ -24,6 +39,10 @@ struct SavedMeasure: Identifiable, Codable {
     var outline: [PlanPoint]?
     var depthMarks: [DepthMark]?
     var maxHeight: Double?
+    // Pièce en 3D
+    var wallHeight: Double?
+    var openings: [Opening]?
+    var roomFile: String?      // modèle USDZ de RoomPlan (Documents/)
 }
 
 /// Plan importé (PDF ou image) rangé dans un projet.
@@ -57,7 +76,14 @@ struct ProjectPhoto: Identifiable, Codable, Hashable {
 
 extension SavedMeasure {
     var isCircle: Bool { kind == "manuel" && (outline?.count ?? 0) >= 40 }
-    var canSquare: Bool { (outline?.count ?? 0) >= 3 && !isCircle && kind != "scan" && kind != "hauteur" }
+    var canSquare: Bool { (outline?.count ?? 0) >= 3 && !isCircle && kind != "scan" && kind != "hauteur" && kind != "piece" }
+    var canShow3D: Bool { (outline?.count ?? 0) >= 3 && !isCircle && kind != "scan" && kind != "hauteur" }
+
+    /// Surface de murs nette : périmètre × hauteur, moins les ouvertures.
+    var netWallArea: Double {
+        let h = wallHeight ?? 2.44
+        return max(0, perimeter * h - (openings ?? []).reduce(0) { $0 + $1.width * $1.height })
+    }
 
     /// Version équerrée de la mesure : contour nettoyé, orienté, côtés presque droits à 90°.
     /// Aire et périmètre recalculés ; volume, commande et tonnes ajustés dans la même proportion.
@@ -69,6 +95,12 @@ extension SavedMeasure {
         m.depthMarks = depthMarks?.map { d in
             let q = Geo2.rotate([SIMD2(d.x, d.z)], by: r.rotation)[0]
             return DepthMark(x: q.x, z: q.y, d: d.d)
+        }
+        m.openings = openings?.map { o in
+            var n = o
+            let q = Geo2.rotate([SIMD2(o.x, o.z)], by: r.rotation)[0]
+            n.x = q.x; n.z = q.y; n.angle = o.angle + r.rotation
+            return n
         }
         let newArea = Geo2.area(r.points)
         let ratio = area > 0 ? newArea / area : 1
@@ -338,6 +370,13 @@ final class ClientStore: ObservableObject {
 
     func photoURL(_ photo: ProjectPhoto) -> URL { dir.appendingPathComponent(photo.fileName) }
 
+    /// Copie un modèle 3D (USDZ) dans l'app et renvoie son nom de fichier.
+    func saveRoomFile(from url: URL) -> String? {
+        let name = "piece-" + UUID().uuidString + ".usdz"
+        do { try FileManager.default.copyItem(at: url, to: dir.appendingPathComponent(name)); return name } catch { return nil }
+    }
+    func fileURL(_ name: String) -> URL { dir.appendingPathComponent(name) }
+
     // MARK: État du projet
 
     /// Termine (ou rouvre) un projet. Un projet terminé n'est plus le projet actif.
@@ -364,6 +403,7 @@ final class ClientStore: ObservableObject {
 
     private func removePhoto(_ m: SavedMeasure) {
         if let p = m.photo { try? FileManager.default.removeItem(at: dir.appendingPathComponent(p)) }
+        if let f = m.roomFile { try? FileManager.default.removeItem(at: dir.appendingPathComponent(f)) }
     }
 
     // MARK: Résumé à partager

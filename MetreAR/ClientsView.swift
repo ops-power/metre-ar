@@ -11,6 +11,7 @@ struct ClientsView: View {
     @State private var query = ""
     @State private var editing: Client?
     @State private var quickTask: MeasureTask?
+    @State private var quickRoom = false
 
     var body: some View {
         NavigationStack {
@@ -56,7 +57,7 @@ struct ClientsView: View {
             .navigationTitle("Clients")
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    AddMeasureMenu(compact: true, pick: { quickTask = $0 })
+                    AddMeasureMenu(compact: true, pick: { quickTask = $0 }, room: { quickRoom = true })
                         .accessibilityLabel("Mesure rapide, sans projet")
                 }
                 ToolbarItem(placement: .primaryAction) {
@@ -66,6 +67,7 @@ struct ClientsView: View {
             }
             .sheet(item: $editing) { c in ClientForm(client: c) { store.save(client: $0) } }
             .fullScreenCover(item: $quickTask) { MeasureView(task: $0, store: store, projectID: store.activeProjectID) }
+            .fullScreenCover(isPresented: $quickRoom) { RoomScanView(store: store, projectID: store.activeProjectID) }
         }
     }
 }
@@ -75,12 +77,16 @@ struct AddMeasureMenu: View {
     var compact = false
     let pick: (MeasureTask) -> Void
     var manual: (() -> Void)?
+    var room: (() -> Void)?
 
     var body: some View {
         Menu {
             Button { pick(.surface) } label: { Label("Surface et profondeur", systemImage: "square.dashed") }
             Button { pick(.height) } label: { Label("Hauteurs", systemImage: "arrow.up.and.down") }
             Button { pick(.scan) } label: { Label("Scanner un tas (LiDAR)", systemImage: "cube.transparent") }
+            if let room {
+                Button { room() } label: { Label("Scanner une pièce en 3D (portes, fenêtres)", systemImage: "house") }
+            }
             if let manual {
                 Divider()
                 Button { manual() } label: { Label("Saisie manuelle (sans caméra)", systemImage: "keyboard") }
@@ -314,6 +320,7 @@ struct ProjectDetailView: View {
     @State private var task: MeasureTask?
     @State private var manualEntry = false
     @State private var confirmFinish = false
+    @State private var roomScan = false
 
     var body: some View {
         if let r = store.project(projectID) {
@@ -341,7 +348,7 @@ struct ProjectDetailView: View {
                     if p.isDone {
                         Text("Projet terminé : rouvrez-le pour ajouter des mesures.").font(.caption).foregroundStyle(.secondary)
                     } else {
-                        AddMeasureMenu(pick: { task = $0 }, manual: { manualEntry = true })
+                        AddMeasureMenu(pick: { task = $0 }, manual: { manualEntry = true }, room: { roomScan = true })
                     }
                     if p.measures.isEmpty {
                         Text("Aucune mesure. Activez ce projet, mesurez, puis « Enregistrer » dans Résultats.")
@@ -413,6 +420,7 @@ struct ProjectDetailView: View {
             .sheet(isPresented: $editing) { ProjectEditForm(store: store, project: p) }
             .sheet(isPresented: $manualEntry) { ManualMeasureForm(store: store, projectID: p.id) }
             .fullScreenCover(item: $task) { MeasureView(task: $0, store: store, projectID: p.id) }
+            .fullScreenCover(isPresented: $roomScan) { RoomScanView(store: store, projectID: p.id) }
         } else {
             Text("Projet supprimé.").foregroundStyle(.secondary)
         }
@@ -439,6 +447,10 @@ struct MeasureRow: View {
                 } else if m.volume == 0 {
                     Text("Aire \(Fmt.num(m.area)) m² · périmètre \(Fmt.num(m.perimeter)) m")
                         .font(.subheadline).monospacedDigit()
+                    if let ops = m.openings, !ops.isEmpty {
+                        Text("\(ops.filter { $0.type == "porte" }.count) porte(s) · \(ops.filter { $0.type == "fenetre" }.count) fenêtre(s)\(m.wallHeight.map { " · murs \(Fmt.num($0)) m" } ?? "")")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                 } else if m.tonnes == 0 && m.order == m.volume {
                     Text("\(Fmt.num(m.area)) m² × \(Fmt.num(m.depth * 100, 1)) cm = \(Fmt.num(m.volume)) m³ · \(Fmt.yd3(m.volume))")
                         .font(.subheadline).monospacedDigit()
