@@ -8,13 +8,15 @@ struct MeasureView: View {
     @StateObject private var model: MeasureModel
     @ObservedObject var store: ClientStore
     let projectID: UUID?
+    var onSwitch: ((CaptureKind) -> Void)?
     @State private var showResults = false
     @Environment(\.dismiss) private var dismiss
 
-    init(task: MeasureTask, store: ClientStore, projectID: UUID?) {
+    init(task: MeasureTask, store: ClientStore, projectID: UUID?, onSwitch: ((CaptureKind) -> Void)? = nil) {
         _model = StateObject(wrappedValue: MeasureModel(task: task))
         _store = ObservedObject(wrappedValue: store)
         self.projectID = projectID
+        self.onSwitch = onSwitch
     }
 
     var body: some View {
@@ -50,7 +52,7 @@ struct MeasureView: View {
         .onAppear { if let projectID { store.activeProjectID = projectID } }
         .onDisappear { model.detach() }
         .sheet(isPresented: $showResults) {
-            ResultsView(model: model, store: store, onSaved: { dismiss() })
+            ResultsView(model: model, store: store, fixedProject: projectID != nil, onSaved: { dismiss() })
         }
     }
 
@@ -64,24 +66,23 @@ struct MeasureView: View {
                         .background(.ultraThinMaterial, in: Circle())
                 }
                 .accessibilityLabel("Fermer la mesure")
-                if model.task.modes.count > 1 {
-                    Picker("Mode", selection: $model.mode) {
-                        ForEach(model.task.modes) { Text($0.rawValue).tag($0) }
-                    }
-                    .pickerStyle(.segmented)
-                } else {
-                    Text(model.task.title)
-                        .font(.headline)
-                        .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(.ultraThinMaterial, in: Capsule())
-                    Spacer()
-                }
+                Spacer()
                 Picker("Unités", selection: $model.imperial) {
                     Text("m").tag(false)
                     Text("pi").tag(true)
                 }
                 .pickerStyle(.segmented)
                 .frame(width: 90)
+            }
+            if let onSwitch {
+                ModeStrip(current: CaptureKind(task: model.task), onSwitch: onSwitch)
+            }
+            if model.task.modes.count > 1 {
+                Picker("Étape", selection: $model.mode) {
+                    ForEach(model.task.modes) { Text($0 == .contour ? "1. Contour" : "2. Profondeur").tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 280)
             }
             Text(model.status.isEmpty ? model.instruction : model.status)
                 .font(.footnote.weight(.semibold))
@@ -191,6 +192,7 @@ struct Reticle: View {
 struct ResultsView: View {
     @ObservedObject var model: MeasureModel
     @ObservedObject var store: ClientStore
+    var fixedProject = false
     var onSaved: () -> Void = {}
     @Environment(\.dismiss) private var dismiss
     @State private var name = ""
@@ -300,10 +302,14 @@ struct ResultsView: View {
                 }
 
                 Section {
-                    Picker("Projet", selection: $store.activeProjectID) {
-                        Text("Aucun (non classé)").tag(UUID?.none)
-                        ForEach(store.allProjects, id: \.project.id) { item in
-                            Text("\(item.project.number) · \(item.client.name)").tag(Optional(item.project.id))
+                    if fixedProject {
+                        LabeledContent("Projet", value: store.label(store.activeProjectID))
+                    } else {
+                        Picker("Projet", selection: $store.activeProjectID) {
+                            Text("Aucun (non classé)").tag(UUID?.none)
+                            ForEach(store.allProjects, id: \.project.id) { item in
+                                Text("\(item.project.number) · \(item.client.name)").tag(Optional(item.project.id))
+                            }
                         }
                     }
                     TextField("Nom (ex. Fosse septique)", text: $name)

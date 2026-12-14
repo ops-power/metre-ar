@@ -6,8 +6,8 @@ struct MetreARApp: App {
 
     var body: some Scene {
         WindowGroup {
-            // L'app s'ouvre sur les dossiers clients : aucune caméra ni capteur actif
-            ClientsView(store: store)
+            // L'app s'ouvre sur les projets : aucune caméra ni capteur actif
+            ProjectsHome(store: store)
         }
     }
 }

@@ -777,11 +777,13 @@ struct PlansView: View {
     @State private var measureID: UUID?
     @State private var options = PlanOptions()
     @State private var url: URL?
+    let lockProject: Bool
 
-    init(store: ClientStore, clientID: UUID, projectID: UUID?) {
+    init(store: ClientStore, clientID: UUID, projectID: UUID?, lockProject: Bool = false) {
         _store = ObservedObject(wrappedValue: store)
         self.clientID = clientID
         _projectID = State(initialValue: projectID)
+        self.lockProject = lockProject
     }
 
     private struct Key: Hashable {
@@ -801,9 +803,11 @@ struct PlansView: View {
                 if client.projects.isEmpty {
                     Text("Ce client n'a pas encore de projet. Créez un projet et ajoutez des mesures.").foregroundStyle(.secondary)
                 } else {
-                    Section("Projet") {
-                        Picker("Projet", selection: $projectID) {
-                            ForEach(client.projects) { Text("\($0.number) · \($0.name)").tag(Optional($0.id)) }
+                    if !lockProject {
+                        Section("Projet") {
+                            Picker("Projet", selection: $projectID) {
+                                ForEach(client.projects) { Text("\($0.number) · \($0.name)").tag(Optional($0.id)) }
+                            }
                         }
                     }
                     if let project { ImportedPlansSection(store: store, projectID: project.id) }

@@ -4,100 +4,30 @@ func mapsURL(_ address: String) -> URL? {
     URL(string: "http://maps.apple.com/?q=" + (address.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""))
 }
 
-// MARK: - Liste des clients + recherche
+// MARK: - Répertoire des clients (ouvert depuis l'accueil)
 
-struct ClientsView: View {
+struct ClientsDirectory: View {
     @ObservedObject var store: ClientStore
     @State private var query = ""
     @State private var editing: Client?
-    @State private var quickTask: MeasureTask?
-    @State private var quickRoom = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                let r = store.search(query)
-                if query.isEmpty, let a = store.project(store.activeProjectID) {
-                    Section("Projet actif") {
-                        NavigationLink { ProjectDetailView(store: store, projectID: a.project.id) } label: {
-                            ProjectRow(client: a.client, project: a.project)
-                        }
-                    }
-                }
-                if query.isEmpty, !store.ongoingProjects.isEmpty {
-                    Section("Projets en cours (\(store.ongoingProjects.count))") {
-                        ForEach(store.ongoingProjects.filter { $0.project.id != store.activeProjectID }.prefix(8), id: \.project.id) { item in
-                            NavigationLink { ProjectDetailView(store: store, projectID: item.project.id) } label: {
-                                ProjectRow(client: item.client, project: item.project)
-                            }
-                        }
-                    }
-                }
-                if !r.projects.isEmpty {
-                    Section("Projets trouvés") {
-                        ForEach(r.projects, id: \.project.id) { item in
-                            NavigationLink { ProjectDetailView(store: store, projectID: item.project.id) } label: {
-                                ProjectRow(client: item.client, project: item.project)
-                            }
-                        }
-                    }
-                }
-                Section(query.isEmpty ? "Clients" : "Clients trouvés") {
-                    if r.clients.isEmpty {
-                        Text(query.isEmpty ? "Aucun client. Touchez l'icône en haut à droite pour en créer un." : "Aucun résultat.")
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(r.clients) { c in
-                        NavigationLink { ClientDetailView(store: store, clientID: c.id) } label: { ClientRow(client: c) }
-                    }
-                }
+        let r = store.search(query)
+        List {
+            if r.clients.isEmpty {
+                Text(query.isEmpty ? "Aucun client. Touchez + pour en créer un." : "Aucun résultat.").foregroundStyle(.secondary)
             }
-            .searchable(text: $query, placement: .navigationBarDrawer(displayMode: .always),
-                        prompt: "Nom, adresse, courriel, n° de projet…")
-            .navigationTitle("Clients")
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    AddMeasureMenu(compact: true, pick: { quickTask = $0 }, room: { quickRoom = true })
-                        .accessibilityLabel("Mesure rapide, sans projet")
-                }
-                ToolbarItem(placement: .primaryAction) {
-                    Button { editing = Client(name: "") } label: { Image(systemName: "person.badge.plus") }
-                        .accessibilityLabel("Nouveau client")
-                }
-            }
-            .sheet(item: $editing) { c in ClientForm(client: c) { store.save(client: $0) } }
-            .fullScreenCover(item: $quickTask) { MeasureView(task: $0, store: store, projectID: store.activeProjectID) }
-            .fullScreenCover(isPresented: $quickRoom) { RoomScanView(store: store, projectID: store.activeProjectID) }
-        }
-    }
-}
-
-/// Bouton + : choisir quoi mesurer. Rien n'est activé avant ce choix.
-struct AddMeasureMenu: View {
-    var compact = false
-    let pick: (MeasureTask) -> Void
-    var manual: (() -> Void)?
-    var room: (() -> Void)?
-
-    var body: some View {
-        Menu {
-            Button { pick(.surface) } label: { Label("Surface et profondeur", systemImage: "square.dashed") }
-            Button { pick(.height) } label: { Label("Hauteurs", systemImage: "arrow.up.and.down") }
-            Button { pick(.scan) } label: { Label("Scanner un tas (LiDAR)", systemImage: "cube.transparent") }
-            if let room {
-                Button { room() } label: { Label("Scanner une pièce en 3D (portes, fenêtres)", systemImage: "house") }
-            }
-            if let manual {
-                Divider()
-                Button { manual() } label: { Label("Saisie manuelle (sans caméra)", systemImage: "keyboard") }
-            }
-        } label: {
-            if compact {
-                Image(systemName: "ruler")
-            } else {
-                Label("Ajouter une mesure ou un volume", systemImage: "plus.circle.fill").font(.headline)
+            ForEach(r.clients) { c in
+                NavigationLink { ClientDetailView(store: store, clientID: c.id) } label: { ClientRow(client: c) }
             }
         }
+        .searchable(text: $query, prompt: "Nom, adresse, téléphone, courriel…")
+        .navigationTitle("Clients")
+        .toolbar {
+            Button { editing = Client(name: "") } label: { Image(systemName: "person.badge.plus") }
+                .accessibilityLabel("Nouveau client")
+        }
+        .sheet(item: $editing) { c in ClientForm(client: c) { store.save(client: $0) } }
     }
 }
 
@@ -209,7 +139,7 @@ struct ClientDetailView: View {
                 }
                 Section("Projets") {
                     ForEach(c.projects) { p in
-                        NavigationLink { ProjectDetailView(store: store, projectID: p.id) } label: {
+                        NavigationLink { ProjectHub(store: store, projectID: p.id) } label: {
                             ProjectRow(client: c, project: p, showClient: false)
                         }
                     }
@@ -309,120 +239,6 @@ struct ProjectEditForm: View {
             .confirmationDialog("Supprimer ce projet et ses mesures ?", isPresented: $confirmDelete, titleVisibility: .visible) {
                 Button("Supprimer", role: .destructive) { store.delete(projectID: project.id); dismiss() }
             }
-        }
-    }
-}
-
-struct ProjectDetailView: View {
-    @ObservedObject var store: ClientStore
-    let projectID: UUID
-    @State private var editing = false
-    @State private var task: MeasureTask?
-    @State private var manualEntry = false
-    @State private var confirmFinish = false
-    @State private var roomScan = false
-
-    var body: some View {
-        if let r = store.project(projectID) {
-            let c = r.client, p = r.project
-            List {
-                Section {
-                    LabeledContent("Numéro", value: p.number)
-                    LabeledContent("Client", value: c.name)
-                    if !p.site.isEmpty, let u = mapsURL(p.site) {
-                        Link(destination: u) { Label(p.site, systemImage: "mappin.and.ellipse") }
-                    }
-                    if let done = p.completedAt {
-                        Label("Projet terminé le \(done.formatted(date: .long, time: .omitted))", systemImage: "checkmark.seal.fill")
-                            .foregroundStyle(.green)
-                    } else if store.activeProjectID == p.id {
-                        Label("Projet actif : les nouvelles mesures vont ici", systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
-                    } else {
-                        Button { store.activeProjectID = p.id } label: {
-                            Label("Utiliser pour les nouvelles mesures", systemImage: "scope")
-                        }
-                    }
-                }
-                Section("Mesures") {
-                    if p.isDone {
-                        Text("Projet terminé : rouvrez-le pour ajouter des mesures.").font(.caption).foregroundStyle(.secondary)
-                    } else {
-                        AddMeasureMenu(pick: { task = $0 }, manual: { manualEntry = true }, room: { roomScan = true })
-                    }
-                    if p.measures.isEmpty {
-                        Text("Aucune mesure. Activez ce projet, mesurez, puis « Enregistrer » dans Résultats.")
-                            .foregroundStyle(.secondary)
-                    }
-                    ForEach(p.measures) { m in
-                        NavigationLink { PlanScreen(store: store, projectID: p.id, measureID: m.id) } label: {
-                            MeasureRow(m: m, image: store.image(m.photo))
-                        }
-                    }
-                    .onDelete { store.deleteMeasures(projectID: p.id, at: $0) }
-                }
-                Section("Photos du projet") {
-                    NavigationLink {
-                        ProjectPhotosView(store: store, projectID: p.id, stage: p.isDone ? .done : .progress)
-                    } label: {
-                        ProjectPhotosRow(store: store, project: p)
-                    }
-                }
-                ImportedPlansSection(store: store, projectID: p.id)
-                if !p.measures.isEmpty {
-                    Section("Total") {
-                        LabeledContent("Aire", value: "\(Fmt.num(p.totalArea)) m²")
-                        LabeledContent("Volume", value: "\(Fmt.num(p.totalVolume)) m³")
-                        LabeledContent("À commander", value: "\(Fmt.num(p.totalOrder)) m³ · \(Fmt.yd3(p.totalOrder))")
-                        if p.totalTonnes > 0 { LabeledContent("Poids approx.", value: "\(Fmt.num(p.totalTonnes, 1)) t") }
-                    }
-                    .monospacedDigit()
-                }
-                Section {
-                    if p.isDone {
-                        Button { store.setDone(false, projectID: p.id) } label: {
-                            Label("Rouvrir le projet", systemImage: "arrow.uturn.backward.circle")
-                        }
-                    } else {
-                        Button { confirmFinish = true } label: {
-                            Label("Terminer le projet en cours", systemImage: "checkmark.seal.fill")
-                                .font(.headline)
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.green)
-                        .listRowBackground(Color.clear)
-                    }
-                } footer: {
-                    if !p.isDone {
-                        Text("Le projet sera marqué terminé avec la date du jour. Vous pourrez encore y ajouter des photos et le rouvrir au besoin.")
-                    }
-                }
-            }
-            .navigationTitle(p.number)
-            .confirmationDialog("Terminer le projet \(p.number) ?", isPresented: $confirmFinish, titleVisibility: .visible) {
-                Button("Terminer le projet") { store.setDone(true, projectID: p.id) }
-                Button("Annuler", role: .cancel) {}
-            } message: {
-                Text(p.photos(.done).isEmpty
-                     ? "Aucune photo « Terminé » pour l'instant : pensez à photographier le résultat final."
-                     : "\(p.photos(.done).count) photo(s) du résultat final enregistrée(s).")
-            }
-            .toolbar {
-                ToolbarItemGroup(placement: .primaryAction) {
-                    NavigationLink { PlansView(store: store, clientID: c.id, projectID: p.id) } label: {
-                        Label("Plans", systemImage: "doc.richtext")
-                    }
-                    ShareLink(item: store.summary(p.id)) { Label("Résumé", systemImage: "square.and.arrow.up") }
-                    Button("Modifier") { editing = true }
-                }
-            }
-            .sheet(isPresented: $editing) { ProjectEditForm(store: store, project: p) }
-            .sheet(isPresented: $manualEntry) { ManualMeasureForm(store: store, projectID: p.id) }
-            .fullScreenCover(item: $task) { MeasureView(task: $0, store: store, projectID: p.id) }
-            .fullScreenCover(isPresented: $roomScan) { RoomScanView(store: store, projectID: p.id) }
-        } else {
-            Text("Projet supprimé.").foregroundStyle(.secondary)
         }
     }
 }

@@ -112,6 +112,7 @@ struct RoomCaptureRepresentable: UIViewRepresentable {
 struct RoomScanView: View {
     @ObservedObject var store: ClientStore
     let projectID: UUID?
+    var onSwitch: ((CaptureKind) -> Void)?
     @StateObject private var ctl = RoomScanController()
     @Environment(\.dismiss) private var dismiss
 
@@ -123,19 +124,22 @@ struct RoomScanView: View {
                 Text("Le scan de pièce demande un iPhone Pro ou iPad Pro avec capteur LiDAR.")
                     .multilineTextAlignment(.center).padding()
             }
-            VStack {
+            VStack(spacing: 8) {
                 HStack {
                     Button { ctl.cancel(); dismiss() } label: {
                         Image(systemName: "xmark").font(.headline).frame(width: 40, height: 40)
                             .background(.ultraThinMaterial, in: Circle())
                     }
                     Spacer()
-                    if ctl.scanning {
-                        Text("Balayez lentement murs, portes et fenêtres")
-                            .font(.footnote.weight(.semibold))
-                            .padding(.horizontal, 12).padding(.vertical, 6)
-                            .background(.black.opacity(0.6), in: Capsule()).foregroundStyle(.white)
-                    }
+                }
+                if let onSwitch, ctl.scanning {
+                    ModeStrip(current: .room) { k in ctl.cancel(); onSwitch(k) }
+                }
+                if ctl.scanning {
+                    Text("Balayez lentement murs, portes et fenêtres")
+                        .font(.footnote.weight(.semibold))
+                        .padding(.horizontal, 12).padding(.vertical, 6)
+                        .background(.black.opacity(0.6), in: Capsule()).foregroundStyle(.white)
                 }
                 Spacer()
                 if ctl.scanning {
