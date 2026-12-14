@@ -67,12 +67,11 @@ struct MeasureView: View {
                 }
                 .accessibilityLabel("Fermer la mesure")
                 Spacer()
-                Picker("Unités", selection: $model.imperial) {
-                    Text("m").tag(false)
-                    Text("pi").tag(true)
+                Picker("Unités", selection: $model.units) {
+                    ForEach(UnitPref.allCases) { Text($0.short).tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .frame(width: 90)
+                .frame(width: 130)
             }
             if let onSwitch {
                 ModeStrip(current: CaptureKind(task: model.task), onSwitch: onSwitch)
@@ -110,13 +109,13 @@ struct MeasureView: View {
                 HStack(spacing: 0) {
                     if model.mode == .height {
                         stat("Hauteurs", "\(model.heightReadings.count)")
-                        stat("Dernière", model.heightReadings.last.map { Fmt.len($0, imperial: model.imperial) } ?? "–")
-                        stat("Max", model.heightReadings.max().map { Fmt.len($0, imperial: model.imperial) } ?? "–")
+                        stat("Dernière", model.heightReadings.last.map { Fmt.L($0, model.units) } ?? "–")
+                        stat("Max", model.heightReadings.max().map { Fmt.L($0, model.units) } ?? "–")
                     } else {
                     stat("Aire", model.area > 0 ? Fmt.area(model.area, imperial: model.imperial) : "–")
-                    stat("Périmètre", model.perimeter > 0 ? Fmt.len(model.perimeter, imperial: model.imperial) : "–")
-                    stat(model.mode == .scan ? "H. moy." : "Prof.", model.depth.map { Fmt.len($0, imperial: model.imperial) } ?? "–")
-                    stat("Volume", model.volume.map { Fmt.vol($0, imperial: model.imperial) } ?? "–")
+                    stat("Périmètre", model.perimeter > 0 ? Fmt.L(model.perimeter, model.units) : "–")
+                    stat(model.mode == .scan ? "H. moy." : "Prof.", model.depth.map { Fmt.L($0, model.units) } ?? "–")
+                    stat("Volume", model.volume.map { Fmt.V($0, model.units) } ?? "–")
                     }
                 }
                 .padding(.vertical, 10)
@@ -207,17 +206,17 @@ struct ResultsView: View {
                             Text("Posez deux points (bas puis haut) pour chaque hauteur.").foregroundStyle(.secondary)
                         }
                         ForEach(Array(model.heightReadings.enumerated()), id: \.offset) { i, h in
-                            row("Hauteur \(i + 1)", Fmt.len(h, imperial: model.imperial))
+                            row("Hauteur \(i + 1)", Fmt.L(h, model.units))
                         }
                         if model.heightReadings.count > 1 {
-                            row("Moyenne", Fmt.len(model.heightReadings.reduce(0, +) / Double(model.heightReadings.count), imperial: model.imperial))
-                            row("Maximum", Fmt.len(model.heightReadings.max() ?? 0, imperial: model.imperial))
+                            row("Moyenne", Fmt.L(model.heightReadings.reduce(0, +) / Double(model.heightReadings.count), model.units))
+                            row("Maximum", Fmt.L(model.heightReadings.max() ?? 0, model.units))
                         }
                     }
                 } else {
                 Section(model.mode == .scan ? "Base du tas" : "Mesures") {
                     row("Points", "\(model.mode == .scan ? model.basePoints.count : model.contour.count)")
-                    row("Périmètre", Fmt.len(model.perimeter, imperial: model.imperial))
+                    row("Périmètre", Fmt.L(model.perimeter, model.units))
                     row("Aire (en plan)", Fmt.area(model.area, imperial: model.imperial))
                     if model.mode != .scan && model.contour.count >= 3 {
                         Toggle("Équerrer les coins (±8°)", isOn: $model.squareCorners)
@@ -232,8 +231,8 @@ struct ResultsView: View {
                 if model.mode == .scan {
                     Section {
                         if let s = model.scan {
-                            row("Hauteur maximale", Fmt.len(s.maxHeight, imperial: model.imperial))
-                            row("Hauteur moyenne", model.depth.map { Fmt.len($0, imperial: model.imperial) } ?? "–")
+                            row("Hauteur maximale", Fmt.L(s.maxHeight, model.units))
+                            row("Hauteur moyenne", model.depth.map { Fmt.L($0, model.units) } ?? "–")
                             row("Couverture du scan", "\(Int((s.coverage * 100).rounded())) %")
                             if s.coverage < 0.6 {
                                 Text("Scan incomplet : faites un autre tour du tas en visant le dessus, puis Recalculer.")
@@ -250,18 +249,18 @@ struct ResultsView: View {
                 Section {
                     Toggle("Entrer la profondeur à la main", isOn: $model.manualDepthOn)
                     if model.manualDepthOn {
-                        TextField(model.imperial ? "Profondeur en pouces" : "Profondeur en cm", text: $model.manualDepthText)
+                        TextField(model.units == .imperial ? "Profondeur en pouces" : (model.units == .mm ? "Profondeur en mm" : "Profondeur en cm"), text: $model.manualDepthText)
                             .keyboardType(.decimalPad)
                     } else {
                         ForEach(Array(model.depthReadings.enumerated()), id: \.offset) { i, d in
-                            row("Point de fond \(i + 1)", Fmt.len(d, imperial: model.imperial))
+                            row("Point de fond \(i + 1)", Fmt.L(d, model.units))
                         }
                         if model.depthReadings.isEmpty {
                             Text("Mode Profondeur : visez le fond et posez un ou plusieurs points.")
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    row("Profondeur moyenne", model.depth.map { Fmt.len($0, imperial: model.imperial) } ?? "–")
+                    row("Profondeur moyenne", model.depth.map { Fmt.L($0, model.units) } ?? "–")
                 } header: { Text("Profondeur") }
                 }
 

@@ -190,4 +190,39 @@ final class CalculsTests: XCTestCase {
         let c = Geo2.clean(p)
         XCTAssertEqual(c.count, 4)
     }
+
+    // MARK: Ossature et unités
+
+    func testOssatureMur32PiedsA16Pouces() {
+        // Mur de 32 pi, montants à 16 po c/c : 384/16 = 24 espaces → 25 montants ; marge +1 par 10 pi → +4
+        let r = Framing.compute(walls: [32 * U.ft], wallHeight: 8 * U.ft, corners: 0, openings: [])
+        XCTAssertEqual(r.baseStuds, 25)
+        XCTAssertEqual(r.wasteStuds, 4)
+        XCTAssertEqual(r.studs, 29)
+        XCTAssertEqual(r.studLabel, "92 ⅝″ (précoupé mur 8 pi)")
+        XCTAssertEqual(r.plateLinearFt, 96, accuracy: 1e-6)   // 1 lisse + 2 sablières
+        XCTAssertEqual(r.platePieces, 6)                       // 96 / 16
+    }
+
+    func testOssatureAvecCoinsEtPorte() {
+        // Pièce 12 × 10 pi, une porte de 36 po : 4 coins, 2 montants retirés, 4 ajoutés
+        let w = [12, 10, 12, 10].map { $0 * U.ft }
+        let r = Framing.compute(walls: w, wallHeight: 8 * U.ft, corners: 4,
+                                openings: [FramingOpening(width: 36 * U.inch, height: 80 * U.inch, isDoor: true)], waste: .none)
+        XCTAssertEqual(r.baseStuds, 10 + 9 + 10 + 9)
+        XCTAssertEqual(r.cornerStuds, 8)
+        XCTAssertEqual(r.removedStuds, 2)
+        XCTAssertEqual(r.openingStuds, 4)
+        XCTAssertEqual(r.studs, 38 + 8 + 4 - 2)
+        XCTAssertEqual(r.headers, [39])
+        XCTAssertEqual(r.cripples, 3)
+    }
+
+    func testPiedsPoucesFractions() {
+        XCTAssertEqual(Fmt.ftIn((32 * 12 + 4.5) * U.inch), "32′ 4 ½″")
+        XCTAssertEqual(Fmt.ftIn(92.625 * U.inch), "7′ 8 ⅝″")
+        XCTAssertEqual(Fmt.ftIn(0.25 * U.inch), "¼″")
+        let mm = Fmt.L(1.5, .mm)
+        XCTAssertTrue(mm.hasSuffix(" mm") && mm.hasPrefix("1") && mm.contains("500"))
+    }
 }

@@ -178,6 +178,16 @@ struct RoomSaveSheet: View {
                     LabeledContent("Périmètre", value: "\(Fmt.num(result.perimeter)) m")
                     LabeledContent("Hauteur des murs", value: "\(Fmt.len(result.wallHeight, imperial: false)) · \(Fmt.len(result.wallHeight, imperial: true))")
                 }
+                Section("Ossature (estimation)") {
+                    let p = result.outline
+                    let walls = p.indices.map { i in hypot(p[(i + 1) % p.count].x - p[i].x, p[(i + 1) % p.count].z - p[i].z) }
+                    let spacing = UserDefaults.standard.object(forKey: "entraxe") as? Double ?? 16
+                    let f = Framing.compute(walls: walls, wallHeight: result.wallHeight, spacing: spacing, corners: p.count,
+                                            openings: result.openings.map { FramingOpening(width: $0.width, height: $0.height, isDoor: $0.type == "porte") })
+                    LabeledContent("Montants à \(Fmt.num(spacing, 1))″ c/c", value: "≈ \(f.studs)")
+                    LabeledContent("Lisses et sablières", value: "\(f.platePieces + f.plateWaste) × 16 pi")
+                    Text("Détail et réglages après l'enregistrement : Vue 3D, puis Calculer l'ossature.").font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Portes, fenêtres et ouvertures (\(result.openings.count))") {
                     if result.openings.isEmpty { Text("Aucune détectée.").foregroundStyle(.secondary) }
                     ForEach(Array(result.openings.enumerated()), id: \.offset) { _, o in

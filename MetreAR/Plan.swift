@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - Options et types de plans
 
 enum PlanUnits: String, CaseIterable, Identifiable {
-    case metric = "Métrique", imperial = "Impérial", both = "Les deux"
+    case metric = "Métrique", imperial = "Impérial", both = "Les deux", mm = "mm"
     var id: String { rawValue }
 
     func len(_ m: Double) -> String {
@@ -11,6 +11,7 @@ enum PlanUnits: String, CaseIterable, Identifiable {
         case .metric: return "\(Fmt.num(m)) m"
         case .imperial: return Fmt.len(m, imperial: true)
         case .both: return "\(Fmt.num(m)) m (\(Fmt.len(m, imperial: true)))"
+        case .mm: return "\(Fmt.num(m * 1000, 0)) mm"
         }
     }
     func area(_ a: Double) -> String {
@@ -18,6 +19,7 @@ enum PlanUnits: String, CaseIterable, Identifiable {
         case .metric: return "\(Fmt.num(a)) m²"
         case .imperial: return "\(Fmt.num(a / U.ft2, 1)) pi²"
         case .both: return "\(Fmt.num(a)) m² (\(Fmt.num(a / U.ft2, 1)) pi²)"
+        case .mm: return "\(Fmt.num(a)) m²"
         }
     }
     func vol(_ v: Double) -> String {
@@ -25,12 +27,19 @@ enum PlanUnits: String, CaseIterable, Identifiable {
         case .metric: return "\(Fmt.num(v)) m³"
         case .imperial: return Fmt.yd3(v)
         case .both: return "\(Fmt.num(v)) m³ (\(Fmt.yd3(v)))"
+        case .mm: return "\(Fmt.num(v)) m³"
         }
     }
 }
 
 struct PlanOptions: Hashable {
-    var units: PlanUnits = .metric
+    var units: PlanUnits = {
+        switch UnitPref.current {
+        case .imperial: return .imperial
+        case .metric: return .metric
+        case .mm: return .mm
+        }
+    }()
     var grid = true
 }
 
@@ -741,6 +750,9 @@ struct PlanScreen: View {
                         NavigationLink { Room3DView(store: store, projectID: projectID, measureID: measureID) } label: {
                             Label("3D", systemImage: "cube")
                         }
+                    }
+                    if (m.outline?.count ?? 0) >= 2 && !m.isCircle && m.kind != "scan" && m.kind != "hauteur" {
+                        NavigationLink { FramingView(measure: m) } label: { Label("Bois", systemImage: "hammer") }
                     }
                     if m.canSquare {
                         Button { confirmSquare = true } label: { Label("Équerrer", systemImage: "square.on.square.dashed") }

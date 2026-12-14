@@ -58,7 +58,7 @@ struct ProjectRow: View {
             }
             Text([showClient ? client.name : nil, project.site.isEmpty ? nil : project.site].compactMap { $0 }.joined(separator: " · "))
                 .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Text("\(project.measures.count) mesure\(project.measures.count > 1 ? "s" : "") · \(Fmt.num(project.totalVolume)) m³")
+            Text("\(project.measures.count) mesure\(project.measures.count > 1 ? "s" : "") · \(Fmt.V(project.totalVolume))")
                 .font(.caption).monospacedDigit().foregroundStyle(.secondary)
         }
     }
@@ -261,19 +261,19 @@ struct MeasureRow: View {
                     Text((m.depthMarks ?? []).map { Fmt.len($0.d, imperial: false) }.joined(separator: " · "))
                         .font(.subheadline).monospacedDigit()
                 } else if m.volume == 0 {
-                    Text("Aire \(Fmt.num(m.area)) m² · périmètre \(Fmt.num(m.perimeter)) m")
+                    Text("Aire \(Fmt.A(m.area)) · périmètre \(Fmt.L(m.perimeter))")
                         .font(.subheadline).monospacedDigit()
                     if let ops = m.openings, !ops.isEmpty {
                         Text("\(ops.filter { $0.type == "porte" }.count) porte(s) · \(ops.filter { $0.type == "fenetre" }.count) fenêtre(s)\(m.wallHeight.map { " · murs \(Fmt.num($0)) m" } ?? "")")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } else if m.tonnes == 0 && m.order == m.volume {
-                    Text("\(Fmt.num(m.area)) m² × \(Fmt.num(m.depth * 100, 1)) cm = \(Fmt.num(m.volume)) m³ · \(Fmt.yd3(m.volume))")
+                    Text("\(Fmt.A(m.area)) × \(Fmt.L(m.depth)) = \(Fmt.V(m.volume))")
                         .font(.subheadline).monospacedDigit()
                 } else {
-                Text("\(Fmt.num(m.area)) m² × \(Fmt.num(m.depth * 100, 1)) cm = \(Fmt.num(m.volume)) m³")
+                Text("\(Fmt.A(m.area)) × \(Fmt.L(m.depth)) = \(Fmt.V(m.volume))")
                     .font(.subheadline).monospacedDigit()
-                Text("Commande \(Fmt.num(m.order)) m³ · \(Fmt.yd3(m.order))" + (m.tonnes > 0 ? " · ≈ \(Fmt.num(m.tonnes, 1)) t" : ""))
+                Text("Commande \(Fmt.V(m.order))" + (m.tonnes > 0 ? " · ≈ \(Fmt.num(m.tonnes, 1)) t" : ""))
                     .font(.caption.weight(.semibold)).monospacedDigit()
                 }
                 if m.outline?.isEmpty == false {

@@ -154,6 +154,11 @@ struct Room3DView: View {
                             LabeledContent("Hauteur des murs", value: "\(Fmt.num(m.wallHeight ?? 2.44)) m · \(Fmt.len(m.wallHeight ?? 2.44, imperial: true))")
                         }
                     }
+                    Section {
+                        NavigationLink { FramingView(measure: m) } label: {
+                            Label("Calculer l'ossature (bois)", systemImage: "hammer")
+                        }
+                    }
                     Section("Portes, fenêtres et ouvertures") {
                         let list = m.openings ?? []
                         ForEach(Array(list.enumerated()), id: \.element.id) { i, o in

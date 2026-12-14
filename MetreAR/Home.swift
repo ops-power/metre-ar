@@ -99,6 +99,8 @@ struct ProjectsHome: View {
     @State private var newProject = false
     @State private var quick: CaptureKind?
     @State private var showDone = false
+    @State private var settings = false
+    @AppStorage(UnitPref.key) private var unitsRaw = UnitPref.imperial.rawValue
 
     private var results: [(client: Client, project: Project)] {
         let q = query.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current).trimmingCharacters(in: .whitespaces)
@@ -149,10 +151,12 @@ struct ProjectsHome: View {
                 ToolbarItem(placement: .topBarLeading) {
                     NavigationLink { ClientsDirectory(store: store) } label: { Label("Clients", systemImage: "person.2") }
                 }
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
                     Button { quick = .surface } label: { Label("Mesure rapide", systemImage: "ruler") }
+                    Button { settings = true } label: { Label("Réglages", systemImage: "gearshape") }
                 }
             }
+            .sheet(isPresented: $settings) { SettingsView() }
             .sheet(isPresented: $newProject) {
                 NewProjectSheet(store: store) { id in path.append(id) }
             }
@@ -252,6 +256,7 @@ struct ProjectHub: View {
     @State private var editProject = false
     @State private var editClient: Client?
     @State private var confirmFinish = false
+    @AppStorage(UnitPref.key) private var unitsRaw = UnitPref.imperial.rawValue
 
     var body: some View {
         if let r = store.project(projectID) {
@@ -293,16 +298,19 @@ struct ProjectHub: View {
                     if !p.isDone {
                         Button { manual = true } label: { Label("Saisie manuelle (sans caméra)", systemImage: "keyboard") }
                     }
+                    NavigationLink {
+                        FramingView(title: p.name, walls: [], closed: false, wallHeight: nil, openings: [])
+                    } label: { Label("Ossature de bois (murs tapés à la main)", systemImage: "hammer") }
                 } header: {
                     HStack {
                         Text("Mesures")
                         Spacer()
-                        if p.totalVolume > 0 { Text("\(Fmt.num(p.totalVolume)) m³ au total").monospacedDigit() }
+                        if p.totalVolume > 0 { Text("\(Fmt.V(p.totalVolume)) au total").monospacedDigit() }
                     }
                 }
                 if p.totalTonnes > 0 || p.totalOrder != p.totalVolume {
                     Section("Matériel") {
-                        LabeledContent("À commander", value: "\(Fmt.num(p.totalOrder)) m³ · \(Fmt.yd3(p.totalOrder))")
+                        LabeledContent("À commander", value: "\(Fmt.yd3(p.totalOrder)) · \(Fmt.num(p.totalOrder)) m³")
                         if p.totalTonnes > 0 { LabeledContent("Poids approx.", value: "\(Fmt.num(p.totalTonnes, 1)) t") }
                     }
                     .monospacedDigit()
@@ -444,7 +452,7 @@ struct Models3DList: View {
                     NavigationLink { Room3DView(store: store, projectID: projectID, measureID: m.id) } label: {
                         VStack(alignment: .leading, spacing: 2) {
                             Label(m.name, systemImage: m.kind == "piece" ? "house" : "square.dashed").font(.headline)
-                            Text("\(Fmt.num(m.area)) m² · \((m.openings ?? []).count) ouverture(s)").font(.caption).foregroundStyle(.secondary)
+                            Text("\(Fmt.A(m.area)) · \((m.openings ?? []).count) ouverture(s)").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }

@@ -100,12 +100,33 @@ enum Fmt {
 
     static func len(_ m: Double, imperial: Bool) -> String {
         if !imperial { return m < 1 ? "\(num(m * 100, 1)) cm" : "\(num(m)) m" }
-        let totalIn = m / U.inch
-        if totalIn < 12 { return "\(num(totalIn, 1))″" }
-        var ft = Int(totalIn / 12)
-        var inch = (totalIn - Double(ft) * 12).rounded()
-        if inch >= 12 { ft += 1; inch = 0 }
-        return "\(ft)′ \(Int(inch))″"
+        return ftIn(m)
+    }
+
+    /// Pieds-pouces au 1/8 de pouce près, comme sur un ruban : 32′ 4 ½″.
+    static func ftIn(_ m: Double) -> String {
+        let eighths = Int((abs(m) / U.inch * 8).rounded())
+        let ft = eighths / 96, rem = eighths % 96
+        let inch = rem / 8, frac = ["", "⅛", "¼", "⅜", "½", "⅝", "¾", "⅞"][rem % 8]
+        let inStr = inch == 0 && !frac.isEmpty ? frac : "\(inch)\(frac.isEmpty ? "" : " " + frac)"
+        return ft == 0 ? "\(inStr)″" : "\(ft)′ \(inStr)″"
+    }
+
+    /// Longueur selon l'unité choisie dans les réglages.
+    static func L(_ m: Double, _ u: UnitPref = .current) -> String {
+        switch u {
+        case .imperial: return ftIn(m)
+        case .metric: return m < 1 ? "\(num(m * 100, 1)) cm" : "\(num(m)) m"
+        case .mm: return "\(num(m * 1000, 0)) mm"
+        }
+    }
+    /// Aire selon l'unité choisie (pi² en impérial, m² sinon).
+    static func A(_ a: Double, _ u: UnitPref = .current) -> String {
+        u == .imperial ? "\(num(a / U.ft2, 1)) pi²" : "\(num(a)) m²"
+    }
+    /// Volume selon l'unité choisie (verges cubes en impérial, m³ sinon).
+    static func V(_ v: Double, _ u: UnitPref = .current) -> String {
+        u == .imperial ? yd3(v) : "\(num(v, 2)) m³"
     }
 
     static func area(_ a: Double, imperial: Bool) -> String {
@@ -386,5 +407,83 @@ enum Geo2 {
         let after = cornerAngles(p)
         let fixed = zip(before, after).filter { abs($0.0 - 90) > 0.05 && abs($0.1 - 90) < 0.01 }.count
         return (p, rot, fixed)
+    }
+}
+
+
+// MARK: - Unités préférées
+
+/// Unité d'affichage choisie dans les réglages. Pieds-pouces par défaut (chantier).
+enum UnitPref: String, CaseIterable, Identifiable {
+    case imperial = "Pieds-pouces", metric = "Mètres", mm = "Millimètres"
+    var id: String { rawValue }
+    static let key = "unites"
+    static var current: UnitPref { UnitPref(rawValue: UserDefaults.standard.string(forKey: key) ?? "") ?? .imperial }
+    var short: String { self == .imperial ? "pi" : (self == .metric ? "m" : "mm") }
+}
+
+// MARK: - Ossature de bois (charpente légère)
+
+enum WasteRule: String, CaseIterable, Identifiable {
+    case perTenFeet = "+1 / 10 pi", percent = "Pourcentage", none = "Aucune"
+    var id: String { rawValue }
+}
+
+struct FramingOpening { var width: Double; var height: Double; var isDoor: Bool }   // mètres
+
+struct FramingResult: Equatable {
+    var baseStuds = 0, cornerStuds = 0, openingStuds = 0, removedStuds = 0, wasteStuds = 0
+    var studs: Int { baseStuds + cornerStuds + openingStuds - removedStuds + wasteStuds }
+    var studLengthIn = 0.0
+    var studLabel = ""
+    var cripples = 0
+    var plateLinearFt = 0.0
+    var platePieces = 0
+    var plateWaste = 0
+    var headers: [Double] = []         // longueur de chaque linteau (po), 2 plis chacun
+    var wallFeet = 0.0
+}
+
+enum Framing {
+    /// Longueurs de montants vendues : précoupés (8, 9, 10 pi de mur) puis longueurs pleines.
+    static let studStock: [(inches: Double, label: String)] = [
+        (92.625, "92 ⅝″ (précoupé mur 8 pi)"), (104.625, "104 ⅝″ (précoupé mur 9 pi)"),
+        (116.625, "116 ⅝″ (précoupé mur 10 pi)"), (144, "12 pi"), (168, "14 pi"), (192, "16 pi"), (240, "20 pi"),
+    ]
+
+    /// - walls : longueurs des murs (m) ; corners : nombre de coins ; spacing : entraxe (po) ;
+    ///   plates : 3 = 1 lisse + 2 sablières ; plateStockFt : longueur des pièces de lisse.
+    static func compute(walls: [Double], wallHeight: Double, spacing: Double = 16, corners: Int,
+                        openings: [FramingOpening], waste: WasteRule = .perTenFeet, wastePct: Double = 10,
+                        plates: Int = 3, plateStockFt: Double = 16) -> FramingResult {
+        var r = FramingResult()
+        r.baseStuds = walls.filter { $0 > 0.01 }.map { Int(ceil($0 / U.inch / spacing)) + 1 }.reduce(0, +)
+        r.cornerStuds = 2 * max(0, corners)
+        for o in openings {
+            let wIn = o.width / U.inch
+            let removed = Int(floor(wIn / spacing))
+            r.removedStuds += removed
+            r.openingStuds += 4                                   // 2 montants + 2 montants nains
+            r.cripples += (removed + 1) * (o.isDoor ? 1 : 2)      // au-dessus (et au-dessous d'une fenêtre)
+            r.headers.append(wIn + 3)
+        }
+        r.wallFeet = walls.reduce(0, +) / U.ft
+        let needed = wallHeight / U.inch - 1.5 * Double(plates)
+        let stock = studStock.first { $0.inches >= needed - 0.5 } ?? studStock[studStock.count - 1]
+        r.studLengthIn = stock.inches
+        r.studLabel = stock.label
+        r.plateLinearFt = r.wallFeet * Double(plates)
+        r.platePieces = Int(ceil(r.plateLinearFt / plateStockFt - 1e-9))
+        switch waste {
+        case .perTenFeet:
+            r.wasteStuds = Int(ceil(r.wallFeet / 10 - 1e-9))
+            r.plateWaste = Int(ceil(r.plateLinearFt / plateStockFt / 10 - 1e-9))
+        case .percent:
+            let base = r.baseStuds + r.cornerStuds + r.openingStuds - r.removedStuds
+            r.wasteStuds = Int(ceil(Double(base) * wastePct / 100 - 1e-9))
+            r.plateWaste = Int(ceil(Double(r.platePieces) * wastePct / 100 - 1e-9))
+        case .none: break
+        }
+        return r
     }
 }

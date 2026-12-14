@@ -51,7 +51,8 @@ final class MeasureModel: ObservableObject {
     @Published private(set) var computing = false
 
     // Réglages
-    @Published var imperial = false
+    @Published var units: UnitPref = .current
+    var imperial: Bool { units == .imperial }
     @Published var manualDepthOn = false
     @Published var manualDepthText = ""
     @Published var wastePct: Double = 10          // valeur manuelle
@@ -104,7 +105,11 @@ final class MeasureModel: ObservableObject {
 
     var manualDepth: Double? {
         guard let v = Double(manualDepthText.replacingOccurrences(of: ",", with: ".")), v > 0 else { return nil }
-        return imperial ? v * U.inch : v / 100
+        switch units {
+        case .imperial: return v * U.inch
+        case .metric: return v / 100
+        case .mm: return v / 1000
+        }
     }
 
     var depth: Double? {
@@ -331,7 +336,7 @@ final class MeasureModel: ObservableObject {
             let segs = n >= 3 ? n : n - 1
             for i in 0..<segs {
                 let a = contour[i], b = contour[(i + 1) % n]
-                add("c\(i)", (a + b) / 2, Fmt.len(Calc.distance(a, b), imperial: imperial), jaune)
+                add("c\(i)", (a + b) / 2, Fmt.L(Calc.distance(a, b), units), jaune)
             }
         }
         // Angle de chaque coin du contour : vert si d'équerre (±1,5°), orange sinon
@@ -345,17 +350,17 @@ final class MeasureModel: ObservableObject {
         if nb >= 2 {
             for i in 0..<(nb >= 3 ? nb : nb - 1) {
                 let a = basePoints[i], b = basePoints[(i + 1) % nb]
-                add("b\(i)", (a + b) / 2, Fmt.len(Calc.distance(a, b), imperial: imperial), .orange)
+                add("b\(i)", (a + b) / 2, Fmt.L(Calc.distance(a, b), units), .orange)
             }
         }
         for i in stride(from: 0, to: heightPoints.count - 1, by: 2) {
             let a = heightPoints[i], b = heightPoints[i + 1]
-            add("h\(i)", (a + b) / 2, "H " + Fmt.len(Double(abs(b.y - a.y)), imperial: imperial), .green)
+            add("h\(i)", (a + b) / 2, "H " + Fmt.L(Double(abs(b.y - a.y)), units), .green)
         }
         if let r = refY {
             for (i, p) in depthPoints.enumerated() {
                 let top = SIMD3(p.x, r, p.z)
-                add("d\(i)", (p + top) / 2, Fmt.len(Double(abs(r - p.y)), imperial: imperial), .cyan)
+                add("d\(i)", (p + top) / 2, Fmt.L(Double(abs(r - p.y)), units), .cyan)
             }
         }
         labels = out
@@ -363,13 +368,13 @@ final class MeasureModel: ObservableObject {
         var live: String?
         if let t = target {
             if mode == .height, heightPoints.count % 2 == 1, let last = heightPoints.last {
-                live = "H " + Fmt.len(Double(abs(t.y - last.y)), imperial: imperial)
+                live = "H " + Fmt.L(Double(abs(t.y - last.y)), units)
             } else if mode == .scan, let last = basePoints.last {
-                live = Fmt.len(Calc.distance(last, t), imperial: imperial)
+                live = Fmt.L(Calc.distance(last, t), units)
             } else if mode == .contour, let last = contour.last {
-                live = Fmt.len(Calc.distance(last, t), imperial: imperial)
+                live = Fmt.L(Calc.distance(last, t), units)
             } else if mode == .depth, let r = refY {
-                live = "Prof. " + Fmt.len(Double(abs(r - t.y)), imperial: imperial)
+                live = "Prof. " + Fmt.L(Double(abs(r - t.y)), units)
             }
         }
         if live != liveText { liveText = live }

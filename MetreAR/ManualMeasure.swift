@@ -12,7 +12,7 @@ struct ManualMeasureForm: View {
 
     @State private var name = ""
     @State private var shape: Shape = .rectangle
-    @State private var imperial = false
+    @State private var imperial = UnitPref.current == .imperial
     @State private var length = ""
     @State private var width = ""
     @State private var depth = ""
