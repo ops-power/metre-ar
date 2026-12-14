@@ -457,11 +457,12 @@ enum Framing {
                         openings: [FramingOpening], waste: WasteRule = .perTenFeet, wastePct: Double = 10,
                         plates: Int = 3, plateStockFt: Double = 16) -> FramingResult {
         var r = FramingResult()
-        r.baseStuds = walls.filter { $0 > 0.01 }.map { Int(ceil($0 / U.inch / spacing)) + 1 }.reduce(0, +)
+        // Tolérance : 32 pi en pouces donne 384,000000001 à cause des conversions
+        r.baseStuds = walls.filter { $0 > 0.01 }.map { Int(ceil($0 / U.inch / spacing - 1e-6)) + 1 }.reduce(0, +)
         r.cornerStuds = 2 * max(0, corners)
         for o in openings {
             let wIn = o.width / U.inch
-            let removed = Int(floor(wIn / spacing))
+            let removed = Int(floor(wIn / spacing + 1e-6))
             r.removedStuds += removed
             r.openingStuds += 4                                   // 2 montants + 2 montants nains
             r.cripples += (removed + 1) * (o.isDoor ? 1 : 2)      // au-dessus (et au-dessous d'une fenêtre)
