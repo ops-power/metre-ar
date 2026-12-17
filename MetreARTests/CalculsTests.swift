@@ -289,4 +289,32 @@ final class CalculsTests: XCTestCase {
         XCTAssertEqual(r.gypsumSheets, 6)                // 2 × 80 pi² × 1,1 / 32 = 5,5 → 6
         XCTAssertEqual(r.anchorBolts, 0)
     }
+
+    // MARK: Tableau officiel des linteaux composés
+
+    func testTableauLinteauxValeursOfficielles() {
+        // Quelques cases relevées dans le tableau (S-P-F, Hem-Fir, D.Fir-L)
+        XCTAssertEqual(HeaderTable.rows[.spf]?[0].spans[2], 2.21)     // 3-38×184 à 2,0 kPa
+        XCTAssertEqual(HeaderTable.rows[.spf]?[8].spans[4], 3.40)     // 5-38×286 à 3,0 kPa
+        XCTAssertEqual(HeaderTable.rows[.hemFir]?[4].spans[1], 3.38)  // 4-38×235 à 1,5 kPa
+        XCTAssertEqual(HeaderTable.rows[.dfl]?[6].spans[0], 3.77)     // 3-38×286 à 1,0 kPa
+        for (_, rows) in HeaderTable.rows {
+            XCTAssertEqual(rows.count, 9)
+            for r in rows { XCTAssertEqual(r.spans, r.spans.sorted(by: >)) }   // portée décroît avec la neige
+        }
+    }
+
+    func testChoixDuLinteauSelonLeTableau() {
+        // Ouverture de 6 pi (1,83 m), S-P-F, neige 2,5 kPa, fermes de 32 pi (longueur supportée 4,88 m)
+        let p = HeaderTable.pick(spanM: 72 * U.inch, species: .spf, snowKPa: 2.5, supportedM: 16 * U.ft)
+        XCTAssertEqual(p?.plies, 3); XCTAssertEqual(p?.depth, 184)    // 2,01 m ≥ 1,83 m
+        // 8 pi (2,44 m) à 3,0 kPa, en 3 plis seulement (mur de 2x6) : 3-38×184 (1,86) et 3-38×235 (2,27) trop courts,
+        // 3-38×286 (2,63) suffit.
+        let q = HeaderTable.pick(spanM: 96 * U.inch, species: .spf, snowKPa: 3.0, supportedM: 4.9, plies: [3])
+        XCTAssertEqual(q?.depth, 286)                                // en 3 plis seulement (mur de 2x6) : 3 × 2x12
+        XCTAssertNil(HeaderTable.pick(spanM: 2, species: .spf, snowKPa: 3.5, supportedM: 4.9))   // neige hors tableau
+        XCTAssertNil(HeaderTable.pick(spanM: 2, species: .spf, snowKPa: 2.0, supportedM: 5.5))   // longueur supportée hors tableau
+        XCTAssertEqual(HeaderTable.supportedFactor(3.6), 1.10)
+        XCTAssertEqual(HeaderTable.supportedFactor(2.4), 1.25)
+    }
 }

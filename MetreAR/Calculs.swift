@@ -621,6 +621,10 @@ struct AssemblyInput {
     var gypsum4x12 = false
     var ceilingArea: Double = 0         // m², 0 = pas de plafond
     var sheathing = "OSB 7/16″"
+    // Tableau officiel des linteaux (toit et plafond seulement)
+    var species: LumberSpecies = .spf
+    var snowKPa: Double = 2.5
+    var supportedM: Double = 4.9         // longueur supportée (≈ moitié de la portée des fermes)
 }
 
 struct OrderLine: Hashable {
@@ -631,7 +635,16 @@ struct OrderLine: Hashable {
     var note: String = ""
 }
 
-struct HeaderPick: Hashable { var spanIn: Double; var size: String; var lengthIn: Double; var stockFt: Int }
+struct HeaderPick: Hashable {
+    var spanIn: Double
+    var size: String            // ex. « 3-2x8 », « 2-2x10 », « LVL ou poutre (ingénieur) »
+    var lengthIn: Double
+    var stockFt: Int
+    var plies = 2
+    var member = ""             // ex. « 2x8 »
+    var fromTable = false       // true : tiré du tableau officiel
+    var maxSpanM: Double = 0
+}
 
 struct AssemblyResult {
     var framing: FramingResult
@@ -684,10 +697,20 @@ enum Assembly {
         let mainType: WallType = ext.isEmpty ? (a.walls.first?.type ?? .partition) : .exterior
 
         // Linteaux (2 plis), un par ouverture, placés sur le type de mur principal
+        // Tableau officiel (toit et plafond, 3 plis et plus) : seulement en mur de 2x6, où 3 plis entrent
+        let tablePlies = a.lumber == "2x6" ? [3] : []
         r.headers = a.openings.map { o in
             let span = o.width / U.inch
-            return HeaderPick(spanIn: span, size: headerSize(spanIn: span, wall: mainType, load: a.load),
-                              lengthIn: span + 3, stockFt: stockFeet(span + 3))
+            var h = HeaderPick(spanIn: span, size: headerSize(spanIn: span, wall: mainType, load: a.load),
+                               lengthIn: span + 3, stockFt: stockFeet(span + 3))
+            let parts = h.size.split(separator: "-")
+            if parts.count == 2, let n = Int(parts[0]) { h.plies = n; h.member = String(parts[1]) }
+            if mainType.bearing, a.load == .roof, !tablePlies.isEmpty,
+               let p = HeaderTable.pick(spanM: o.width, species: a.species, snowKPa: a.snowKPa, supportedM: a.supportedM, plies: tablePlies) {
+                h.plies = p.plies; h.member = HeaderTable.nominal(p.depth)
+                h.size = "\(p.plies)-\(h.member)"; h.fromTable = true; h.maxSpanM = p.maxSpan
+            }
+            return h
         }
         // Lisse d'assise et boulons d'ancrage (murs extérieurs sur la fondation) : un boulon aux 8 pi + 1 par mur
         r.sillPieces = Int(ceil(extFt / 16 - 1e-9))
@@ -721,11 +744,11 @@ enum Assembly {
             L.append(OrderLine(category: "Ossature", item: "Entremises \(a.lumber) 16 pi", qty: r.blockingPieces, unit: "mcx",
                                note: "1 rangée à mi-hauteur"))
         }
-        let grouped = Dictionary(grouping: r.headers.filter { !$0.size.contains("plat") && !$0.size.contains("LVL") }) {
-            "\($0.size.replacingOccurrences(of: "2-", with: "")) \($0.stockFt) pi"
-        }
+        let grouped = Dictionary(grouping: r.headers.filter { !$0.member.isEmpty }) { "\($0.member) \($0.stockFt) pi" }
         for (k, hs) in grouped.sorted(by: { $0.key < $1.key }) {
-            L.append(OrderLine(category: "Linteaux", item: k, qty: hs.count * 2, unit: "mcx", note: "2 plis, à valider (9.23.12.3)"))
+            let fromTable = hs.allSatisfy(\.fromTable)
+            L.append(OrderLine(category: "Linteaux", item: k, qty: hs.reduce(0) { $0 + $1.plies }, unit: "mcx",
+                               note: fromTable ? "Tableau 9.23.12.3 (toit et plafond)" : "À valider (9.23.12.3)"))
         }
         let lvl = r.headers.filter { $0.size.contains("LVL") }.count
         if lvl > 0 { L.append(OrderLine(category: "Linteaux", item: "LVL ou poutre", qty: lvl, unit: "u.", note: "Portée à faire calculer")) }
@@ -754,5 +777,67 @@ enum Assembly {
         }
         r.lines = L
         return r
+    }
+}
+
+
+// MARK: - Tableau officiel : linteaux composés (toit et plafond seulement)
+
+/// Essence de bois de construction (qualité n° 1 ou n° 2).
+enum LumberSpecies: String, CaseIterable, Identifiable {
+    case spf = "Épinette–pin–sapin (S-P-F)", hemFir = "Pruche–sapin (Hem-Fir)", dfl = "Douglas–mélèze (D.Fir-L)"
+    var id: String { rawValue }
+}
+
+/// « Portées maximales des poutres faîtières et des linteaux composés ne supportant que les charges du toit
+/// et du plafond, Qualité n° 1 ou n° 2 » — paragraphes 9.23.4.2. 4) et 9.23.12.3. 1), Code de construction du Québec.
+/// Portées en mètres pour une charge de neige spécifiée de 1,0 / 1,5 / 2,0 / 2,5 / 3,0 kPa.
+enum HeaderTable {
+    static let snowLoads: [Double] = [1.0, 1.5, 2.0, 2.5, 3.0]
+    /// (plis, hauteur en mm du 38×…, portées par charge de neige)
+    typealias Row = (plies: Int, depth: Int, spans: [Double])
+    static let rows: [LumberSpecies: [Row]] = [
+        .dfl: [
+            (3, 184, [2.65, 2.28, 2.03, 1.85, 1.71]), (4, 184, [3.06, 2.64, 2.35, 2.14, 1.97]), (5, 184, [3.43, 2.95, 2.62, 2.39, 2.21]),
+            (3, 235, [3.25, 2.79, 2.49, 2.26, 2.09]), (4, 235, [3.75, 3.22, 2.87, 2.61, 2.41]), (5, 235, [4.19, 3.60, 3.21, 2.92, 2.70]),
+            (3, 286, [3.77, 3.24, 2.88, 2.62, 2.43]), (4, 286, [4.35, 3.74, 3.33, 3.03, 2.80]), (5, 286, [4.86, 4.18, 3.72, 3.39, 3.13]),
+        ],
+        .hemFir: [
+            (3, 184, [2.78, 2.39, 2.13, 1.94, 1.79]), (4, 184, [3.21, 2.76, 2.46, 2.24, 2.07]), (5, 184, [3.59, 3.09, 2.75, 2.50, 2.31]),
+            (3, 235, [3.40, 2.93, 2.61, 2.37, 2.19]), (4, 235, [3.93, 3.38, 3.01, 2.74, 2.53]), (5, 235, [4.39, 3.78, 3.36, 3.06, 2.83]),
+            (3, 286, [3.95, 3.40, 3.02, 2.75, 2.54]), (4, 286, [4.56, 3.92, 3.49, 3.18, 2.94]), (5, 286, [5.10, 4.38, 3.90, 3.55, 3.28]),
+        ],
+        .spf: [
+            (3, 184, [2.88, 2.48, 2.21, 2.01, 1.86]), (4, 184, [3.30, 2.86, 2.55, 2.32, 2.14]), (5, 184, [3.55, 3.10, 2.82, 2.59, 2.40]),
+            (3, 235, [3.53, 3.03, 2.70, 2.46, 2.27]), (4, 235, [4.07, 3.50, 3.12, 2.84, 2.62]), (5, 235, [4.54, 3.91, 3.49, 3.17, 2.93]),
+            (3, 286, [4.09, 3.52, 3.13, 2.85, 2.63]), (4, 286, [4.72, 4.06, 3.62, 3.29, 3.04]), (5, 286, [5.28, 4.54, 4.04, 3.68, 3.40]),
+        ],
+    ]
+
+    /// Note (1) : portées calculées pour une longueur supportée de 4,9 m au plus ; +5 % jusqu'à 4,3 m,
+    /// +10 % jusqu'à 3,7 m, +25 % jusqu'à 2,4 m. Au-delà de 4,9 m, le tableau ne s'applique pas.
+    static func supportedFactor(_ supportedM: Double) -> Double? {
+        if supportedM <= 2.4 { return 1.25 }
+        if supportedM <= 3.7 { return 1.10 }
+        if supportedM <= 4.3 { return 1.05 }
+        if supportedM <= 4.9 { return 1.0 }
+        return nil
+    }
+
+    static func nominal(_ depth: Int) -> String { depth == 184 ? "2x8" : (depth == 235 ? "2x10" : "2x12") }
+
+    struct Pick: Equatable { var plies: Int; var depth: Int; var maxSpan: Double
+        var label: String { "\(plies) - 38×\(depth) (\(plies) × \(HeaderTable.nominal(depth)))" } }
+
+    /// Plus petit linteau (le moins haut, puis le moins de plis) dont la portée permise couvre l'ouverture.
+    /// Renvoie nil si la charge de neige ou la longueur supportée sort du tableau, ou si aucune ligne ne suffit.
+    static func pick(spanM: Double, species: LumberSpecies, snowKPa: Double, supportedM: Double, plies: [Int] = [3, 4, 5]) -> Pick? {
+        guard let col = snowLoads.firstIndex(where: { $0 >= snowKPa - 1e-9 }), let f = supportedFactor(supportedM) else { return nil }
+        for r in (rows[species] ?? []).filter({ plies.contains($0.plies) })
+            .sorted(by: { ($0.depth, $0.plies) < ($1.depth, $1.plies) }) {
+            let maxS = r.spans[col] * f
+            if maxS >= spanM - 1e-9 { return Pick(plies: r.plies, depth: r.depth, maxSpan: maxS) }
+        }
+        return nil
     }
 }

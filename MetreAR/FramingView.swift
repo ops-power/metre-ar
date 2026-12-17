@@ -66,6 +66,9 @@ struct FramingView: View {
     @AppStorage("entremises") private var blockingRow = false
     @AppStorage("gypse4x12") private var gypsum4x12 = false
     @AppStorage("revetement") private var sheathing = "OSB 7/16″"
+    @AppStorage("essence") private var speciesRaw = LumberSpecies.spf.rawValue
+    @AppStorage("neigeKPa") private var snowKPa: Double = 2.5
+    @AppStorage("porteeFermesPi") private var trussSpanFt: Double = 32
     @State private var includeCeiling = false
     @State private var tJunctions = 0
     @State private var newWall = ""
@@ -110,7 +113,9 @@ struct FramingView: View {
                       lumber: lumber, load: load, waste: waste, wastePct: wastePct, corners: corners, tJunctions: tJunctions,
                       openings: openings.map { FramingOpening(width: $0.width, height: $0.height, isDoor: $0.type == "porte") },
                       partitionDoubleTop: partitionDouble, blockingRow: blockingRow, gypsum4x12: gypsum4x12,
-                      ceilingArea: includeCeiling ? floorArea : 0, sheathing: sheathing)
+                      ceilingArea: includeCeiling ? floorArea : 0, sheathing: sheathing,
+                      species: LumberSpecies(rawValue: speciesRaw) ?? .spf, snowKPa: snowKPa,
+                      supportedM: trussSpanFt * U.ft / 2)
     }
 
     var body: some View {
@@ -210,12 +215,28 @@ struct FramingView: View {
 
             if !a.headers.isEmpty {
                 Section {
-                    ForEach(Array(zip(openings, a.headers).enumerated()), id: \.offset) { _, pair in
-                        LabeledContent("\(pair.0.label) \(Fmt.inches(pair.0.width))",
-                                       value: "\(pair.1.size) · \(Fmt.ftIn(pair.1.lengthIn * U.inch))")
+                    Picker("Essence", selection: $speciesRaw) {
+                        ForEach(LumberSpecies.allCases) { Text($0.rawValue).tag($0.rawValue) }
                     }
-                } header: { Text("Linteaux (2 plis, largeur + 3″)") } footer: {
-                    Text("Suggestion selon la portée et « \(load.rawValue) ». À valider avec le tableau 9.23.12.3 du code ou un ingénieur.")
+                    Picker("Charge de neige spécifiée", selection: $snowKPa) {
+                        ForEach(HeaderTable.snowLoads, id: \.self) { Text("\(Fmt.num($0, 1)) kPa").tag($0) }
+                    }
+                    Stepper(value: $trussSpanFt, in: 8...60, step: 1) {
+                        LabeledContent("Portée des fermes de toit", value: "\(Fmt.num(trussSpanFt, 0)) pi")
+                    }
+                    ForEach(Array(zip(openings, a.headers).enumerated()), id: \.offset) { _, pair in
+                        LabeledContent {
+                            VStack(alignment: .trailing, spacing: 1) {
+                                Text("\(pair.1.size) · \(Fmt.ftIn(pair.1.lengthIn * U.inch))").fontWeight(.semibold)
+                                Text(pair.1.fromTable ? "Tableau officiel · portée max \(Fmt.L(pair.1.maxSpanM))" : "À valider")
+                                    .font(.caption2).foregroundStyle(pair.1.fromTable ? .green : .orange)
+                            }
+                        } label: {
+                            Text("\(pair.0.label) \(Fmt.inches(pair.0.width))")
+                        }
+                    }
+                } header: { Text("Linteaux (largeur + 3″)") } footer: {
+                    Text(headerNote(a))
                 }
             }
 
@@ -252,6 +273,19 @@ struct FramingView: View {
                                        subtitle: "\(Fmt.ftIn(r.wallFeet * U.ft)) de murs · \(lumber) à \(Fmt.num(spacing, 1))″ · \(Fmt.ftIn(heightIn * U.inch))")
             pdfURL = PlanPDF.make(pages: pages, fileName: "Bon-de-commande-\(project?.number ?? title).pdf")
         }
+    }
+
+    private func headerNote(_ a: AssemblyResult) -> String {
+        if a.headers.allSatisfy(\.fromTable) {
+            return "Tableau « Portées maximales des poutres faîtières et des linteaux composés ne supportant que les charges du toit et du plafond, qualité n° 1 ou n° 2 » (9.23.4.2. 4) et 9.23.12.3. 1)). Longueur supportée : \(Fmt.num(trussSpanFt / 2, 0)) pi (moitié de la portée des fermes), note (1) appliquée. Charge de neige : celle de votre municipalité."
+        }
+        if lumber == "2x4" {
+            return "En mur de 2x4, seuls 2 plis entrent : le tableau officiel reçu commence à 3 plis. Suggestion courante, à valider (tableau des linteaux 2 plis requis)."
+        }
+        if load != .roof {
+            return "Les linteaux qui supportent un plancher demandent un autre tableau de l'annexe A. Suggestion courante, à valider."
+        }
+        return "Ouverture, neige ou longueur supportée hors du tableau officiel : suggestion courante, à valider ou à faire calculer."
     }
 
     private func ref(_ art: String, _ text: String) -> some View {
