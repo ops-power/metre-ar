@@ -5,7 +5,9 @@ import SceneKit
 enum RoomScene {
     static let floorColor = UIColor(red: 1, green: 0.88, blue: 0.35, alpha: 1)
 
-    static func make(_ m: SavedMeasure) -> SCNScene {
+    static let wallColor = UIColor(red: 0.93, green: 0.91, blue: 0.86, alpha: 1)   // gypse
+
+    static func make(_ m: SavedMeasure, transparentWalls: Bool = false) -> SCNScene {
         let scene = SCNScene()
         let pts = m.outline ?? []
         let h = m.wallHeight ?? 8 * U.ft
@@ -23,22 +25,28 @@ enum RoomScene {
         floorNode.eulerAngles.x = -.pi / 2
         scene.rootNode.addChildNode(floorNode)
 
-        // Murs : une boîte mince par côté du contour
-        for i in 0..<pts.count {
-            let a = pts[i], b = pts[(i + 1) % pts.count]
-            let len = hypot(b.x - a.x, b.z - a.z)
+        // Murs : ceux du scan (cloisons comprises) s'ils existent, sinon un par côté du contour
+        let segs: [WallSeg] = (m.walls?.isEmpty == false) ? m.walls!
+            : pts.indices.map { i in
+                let a = pts[i], b = pts[(i + 1) % pts.count]
+                return WallSeg(x1: a.x, z1: a.z, x2: b.x, z2: b.z, height: h)
+            }
+        for s in segs {
+            let a = PlanPoint(x: s.x1, z: s.z1), b = PlanPoint(x: s.x2, z: s.z2)
+            let len = s.length
+            let wh = s.height > 0.5 ? s.height : h
             guard len > 0.02 else { continue }
-            let wall = SCNBox(width: len, height: h, length: 0.1, chamferRadius: 0)
-            wall.firstMaterial = material(UIColor(white: 0.92, alpha: 1), transparency: 0.55)
+            let wall = SCNBox(width: len, height: wh, length: 0.12, chamferRadius: 0)
+            wall.firstMaterial = material(wallColor, transparency: transparentWalls ? 0.35 : 1)
             let node = SCNNode(geometry: wall)
-            node.position = SCNVector3((a.x + b.x) / 2, h / 2, (a.z + b.z) / 2)
+            node.position = SCNVector3((a.x + b.x) / 2, wh / 2, (a.z + b.z) / 2)
             node.eulerAngles.y = Float(-atan2(b.z - a.z, b.x - a.x))
             scene.rootNode.addChildNode(node)
             // Arête du haut, plus foncée, pour bien lire la forme
-            let top = SCNBox(width: len, height: 0.02, length: 0.11, chamferRadius: 0)
-            top.firstMaterial = material(UIColor(white: 0.45, alpha: 1))
+            let top = SCNBox(width: len, height: 0.03, length: 0.13, chamferRadius: 0)
+            top.firstMaterial = material(UIColor(white: 0.3, alpha: 1))
             let topNode = SCNNode(geometry: top)
-            topNode.position = SCNVector3((a.x + b.x) / 2, h, (a.z + b.z) / 2)
+            topNode.position = SCNVector3((a.x + b.x) / 2, wh, (a.z + b.z) / 2)
             topNode.eulerAngles = node.eulerAngles
             scene.rootNode.addChildNode(topNode)
         }
@@ -131,18 +139,28 @@ struct Room3DView: View {
     let projectID: UUID
     let measureID: UUID
     @State private var addOpening = false
+    @State private var transparent = false
     @State private var exportURL: URL?
 
     var body: some View {
         if let r = store.project(projectID), let m = r.project.measures.first(where: { $0.id == measureID }) {
-            let scene = RoomScene.make(m)
+            let scene = RoomScene.make(m, transparentWalls: transparent)
             VStack(spacing: 0) {
                 SceneKitView(scene: scene, camera: RoomScene.camera(for: m))
                     .frame(maxHeight: .infinity)
-                    .id("\(m.wallHeight ?? 0)-\(m.openings?.count ?? 0)")
+                    .id("\(m.wallHeight ?? 0)-\(m.openings?.count ?? 0)-\(transparent)")
                     .overlay(alignment: .topLeading) {
                         Text("Tournez avec un doigt, zoomez en pinçant")
                             .font(.caption2).padding(6).background(.ultraThinMaterial, in: Capsule()).padding(8)
+                    }
+                    .overlay(alignment: .topTrailing) {
+                        Button { transparent.toggle() } label: {
+                            Label(transparent ? "Murs opaques" : "Murs transparents",
+                                  systemImage: transparent ? "square.fill" : "square.dashed")
+                                .font(.caption.weight(.semibold)).padding(8)
+                                .background(.ultraThinMaterial, in: Capsule())
+                        }
+                        .padding(8)
                     }
                 List {
                     Section("Surfaces") {

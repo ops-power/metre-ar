@@ -22,6 +22,13 @@ struct Opening: Identifiable, Codable, Hashable {
     var prefix: String { type == "porte" ? "Po" : (type == "fenetre" ? "F" : "O") }
 }
 
+/// Mur réel détecté par le scan (cloisons intérieures comprises), en coordonnées du contour.
+struct WallSeg: Codable, Hashable {
+    var x1: Double, z1: Double, x2: Double, z2: Double
+    var height: Double
+    var length: Double { hypot(x2 - x1, z2 - z1) }
+}
+
 struct SavedMeasure: Identifiable, Codable {
     var id = UUID()
     var name: String
@@ -43,6 +50,7 @@ struct SavedMeasure: Identifiable, Codable {
     var wallHeight: Double?
     var openings: [Opening]?
     var roomFile: String?      // modèle USDZ de RoomPlan (Documents/)
+    var walls: [WallSeg]?      // murs réels du scan de pièce
 }
 
 /// Plan importé (PDF ou image) rangé dans un projet.

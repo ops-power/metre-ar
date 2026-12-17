@@ -7,6 +7,7 @@ struct RoomResult: Identifiable {
     let id = UUID()
     var outline: [PlanPoint]
     var openings: [Opening]
+    var walls: [WallSeg]
     var wallHeight: Double
     var usdz: URL?
 
@@ -57,6 +58,12 @@ struct RoomResult: Identifiable {
             let h = Double(s.dimensions.y)
             return Opening(type: type, x: Double(c.x - o.x), z: Double(c.z - o.z), angle: Double(atan2(d.z, d.x)),
                            width: Double(s.dimensions.x), height: h, sill: max(0, Double(c.y - floorY) - h / 2))
+        }
+        walls = room.walls.map { w in
+            let half = w.dimensions.x / 2
+            let a = world(w.transform, SIMD3(-half, 0, 0)), b = world(w.transform, SIMD3(half, 0, 0))
+            return WallSeg(x1: Double(a.x - o.x), z1: Double(a.z - o.z), x2: Double(b.x - o.x), z2: Double(b.z - o.z),
+                           height: Double(w.dimensions.y))
         }
         openings = room.doors.map { opening($0, "porte") } + room.windows.map { opening($0, "fenetre") }
             + room.openings.map { opening($0, "ouverture") }
@@ -211,6 +218,7 @@ struct RoomSaveSheet: View {
         m.kind = "piece"
         m.outline = result.outline
         m.openings = result.openings
+        m.walls = result.walls
         m.wallHeight = result.wallHeight
         if let u = result.usdz { m.roomFile = store.saveRoomFile(from: u) }
         if let projectID { store.add(m, to: projectID) } else { store.add(m) }

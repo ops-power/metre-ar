@@ -73,10 +73,13 @@ struct FramingView: View {
         let n = p.count
         let closed = n >= 3
         let count = closed ? n : max(0, n - 1)
-        let walls = (0..<count).map { i -> WallItem in
+        var walls = (0..<count).map { i -> WallItem in
             let a = p[i], b = p[(i + 1) % n]
             func L(_ k: Int) -> String { k < 26 ? String(UnicodeScalar(65 + k)!) : "\(k + 1)" }
             return WallItem(name: "Mur \(L(i))–\(L((i + 1) % n))", length: hypot(b.x - a.x, b.z - a.z))
+        }
+        if let ws = m.walls, !ws.isEmpty {   // pièce scannée : murs réels, cloisons comprises
+            walls = ws.enumerated().map { WallItem(name: "Mur \($0.offset + 1)", length: $0.element.length) }
         }
         self.init(title: m.name, walls: walls, closed: closed, wallHeight: m.wallHeight, openings: m.openings ?? [])
     }

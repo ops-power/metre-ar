@@ -247,15 +247,19 @@ struct MeasurePlanPage: View {
 }
 
 /// Contour et points de profondeur tournés pour que les murs principaux soient droits sur la page.
-func orientedGeometry(_ m: SavedMeasure) -> (pts: [PlanPoint], marks: [DepthMark], openings: [Opening]) {
-    let marks = m.depthMarks ?? [], ops = m.openings ?? []
-    guard let o = m.outline, o.count >= 2, !m.isCircle else { return (m.outline ?? [], marks, ops) }
+func orientedGeometry(_ m: SavedMeasure) -> (pts: [PlanPoint], marks: [DepthMark], openings: [Opening], walls: [WallSeg]) {
+    let marks = m.depthMarks ?? [], ops = m.openings ?? [], ws = m.walls ?? []
+    guard let o = m.outline, o.count >= 2, !m.isCircle else { return (m.outline ?? [], marks, ops, ws) }
     let a = -Geo2.dominantAngle(o.map { SIMD2($0.x, $0.z) })
-    guard abs(a) > 0.002 else { return (o, marks, ops) }
+    guard abs(a) > 0.002 else { return (o, marks, ops, ws) }
     func r(_ x: Double, _ z: Double) -> SIMD2<Double> { Geo2.rotate([SIMD2(x, z)], by: a)[0] }
     return (o.map { let q = r($0.x, $0.z); return PlanPoint(x: q.x, z: q.y) },
             marks.map { let q = r($0.x, $0.z); return DepthMark(x: q.x, z: q.y, d: $0.d) },
-            ops.map { var n = $0; let q = r($0.x, $0.z); n.x = q.x; n.z = q.y; n.angle = $0.angle + a; return n })
+            ops.map { var n = $0; let q = r($0.x, $0.z); n.x = q.x; n.z = q.y; n.angle = $0.angle + a; return n },
+            ws.map { w in
+                let p1 = r(w.x1, w.z1), p2 = r(w.x2, w.z2)
+                return WallSeg(x1: p1.x, z1: p1.y, x2: p2.x, z2: p2.y, height: w.height)
+            })
 }
 
 func outlineExtent(_ m: SavedMeasure) -> (w: Double, h: Double) {
@@ -312,6 +316,12 @@ struct PlanDrawing: View {
             if pts.count >= 3 { poly.closeSubpath() }
             ctx.fill(poly, with: .color(Color(red: 1, green: 0.93, blue: 0.55)))
             ctx.stroke(poly, with: .color(.black), lineWidth: compact ? 1 : 1.5)
+            // Murs réels du scan (cloisons intérieures comprises), en trait épais
+            for w in geo.walls {
+                var wp = Path()
+                wp.move(to: P(w.x1, w.z1)); wp.addLine(to: P(w.x2, w.z2))
+                ctx.stroke(wp, with: .color(Color(white: 0.25)), lineWidth: compact ? 2 : 3.5)
+            }
 
             func label(_ s: String, at p: CGPoint, bold: Bool = false, color: Color = .black) {
                 let t = ctx.resolve(Text(s).font(.system(size: fs, weight: bold ? .bold : .semibold)).foregroundColor(color))
