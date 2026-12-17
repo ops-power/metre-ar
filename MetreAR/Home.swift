@@ -310,7 +310,7 @@ struct ProjectHub: View {
                 }
                 if p.totalTonnes > 0 || p.totalOrder != p.totalVolume {
                     Section("Matériel") {
-                        LabeledContent("À commander", value: "\(Fmt.yd3(p.totalOrder)) · \(Fmt.num(p.totalOrder)) m³")
+                        LabeledContent("À commander", value: Fmt.V(p.totalOrder))
                         if p.totalTonnes > 0 { LabeledContent("Poids approx.", value: "\(Fmt.num(p.totalTonnes, 1)) t") }
                     }
                     .monospacedDigit()

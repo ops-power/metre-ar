@@ -225,4 +225,23 @@ final class CalculsTests: XCTestCase {
         let mm = Fmt.L(1.5, .mm)
         XCTAssertTrue(mm.hasSuffix(" mm") && mm.hasPrefix("1") && mm.contains("500"))
     }
+
+    // MARK: Pouces et échelles impériales
+
+    func testPoucesEtOuvertures() {
+        XCTAssertEqual(Fmt.inches(36 * U.inch), "36″")
+        XCTAssertEqual(Fmt.inches(35.5 * U.inch), "35 ½″")
+        XCTAssertEqual(Fmt.opening(36 * U.inch, 80 * U.inch, .imperial), "36″ × 80″")
+        XCTAssertEqual(Fmt.S(10 * U.inch, .imperial), "10″")
+        XCTAssertEqual(Fmt.S(12 * U.ft, .imperial), "12′ 0″")
+    }
+
+    func testEchellesImperiales() {
+        // Maison de 32 × 24 pi dans une zone de 460 × 420 pt : ¼″ (1:48) trop grand, ⅛″ (1:96) tient
+        XCTAssertEqual(PlanScale.best(width: 32 * U.ft, height: 24 * U.ft, boxW: 460, boxH: 420, imperial: true), 96)
+        XCTAssertEqual(PlanScale.label(96, imperial: true), "⅛″ = 1′-0″  (1:96)")
+        XCTAssertEqual(PlanScale.barLength(drawingWidth: 32 * U.ft, imperial: true), 8 * U.ft, accuracy: 1e-9)
+        // À ⅛″ = 1′ : 1 pi = 9 pt → grille de 2 pi (18 pt)
+        XCTAssertEqual(PlanScale.gridStep(96, imperial: true), 2 * U.ft, accuracy: 1e-9)
+    }
 }

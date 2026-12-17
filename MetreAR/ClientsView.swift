@@ -264,7 +264,7 @@ struct MeasureRow: View {
                     Text("Aire \(Fmt.A(m.area)) · périmètre \(Fmt.L(m.perimeter))")
                         .font(.subheadline).monospacedDigit()
                     if let ops = m.openings, !ops.isEmpty {
-                        Text("\(ops.filter { $0.type == "porte" }.count) porte(s) · \(ops.filter { $0.type == "fenetre" }.count) fenêtre(s)\(m.wallHeight.map { " · murs \(Fmt.num($0)) m" } ?? "")")
+                        Text("\(ops.filter { $0.type == "porte" }.count) porte(s) · \(ops.filter { $0.type == "fenetre" }.count) fenêtre(s)\(m.wallHeight.map { " · murs \(Fmt.L($0))" } ?? "")")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 } else if m.tonnes == 0 && m.order == m.volume {

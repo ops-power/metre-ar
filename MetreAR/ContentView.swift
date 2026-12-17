@@ -109,12 +109,12 @@ struct MeasureView: View {
                 HStack(spacing: 0) {
                     if model.mode == .height {
                         stat("Hauteurs", "\(model.heightReadings.count)")
-                        stat("Dernière", model.heightReadings.last.map { Fmt.L($0, model.units) } ?? "–")
-                        stat("Max", model.heightReadings.max().map { Fmt.L($0, model.units) } ?? "–")
+                        stat("Dernière", model.heightReadings.last.map { Fmt.S($0, model.units) } ?? "–")
+                        stat("Max", model.heightReadings.max().map { Fmt.S($0, model.units) } ?? "–")
                     } else {
                     stat("Aire", model.area > 0 ? Fmt.area(model.area, imperial: model.imperial) : "–")
-                    stat("Périmètre", model.perimeter > 0 ? Fmt.L(model.perimeter, model.units) : "–")
-                    stat(model.mode == .scan ? "H. moy." : "Prof.", model.depth.map { Fmt.L($0, model.units) } ?? "–")
+                    stat("Périmètre", model.perimeter > 0 ? Fmt.S(model.perimeter, model.units) : "–")
+                    stat(model.mode == .scan ? "H. moy." : "Prof.", model.depth.map { Fmt.S($0, model.units) } ?? "–")
                     stat("Volume", model.volume.map { Fmt.V($0, model.units) } ?? "–")
                     }
                 }
@@ -206,17 +206,17 @@ struct ResultsView: View {
                             Text("Posez deux points (bas puis haut) pour chaque hauteur.").foregroundStyle(.secondary)
                         }
                         ForEach(Array(model.heightReadings.enumerated()), id: \.offset) { i, h in
-                            row("Hauteur \(i + 1)", Fmt.L(h, model.units))
+                            row("Hauteur \(i + 1)", Fmt.S(h, model.units))
                         }
                         if model.heightReadings.count > 1 {
-                            row("Moyenne", Fmt.L(model.heightReadings.reduce(0, +) / Double(model.heightReadings.count), model.units))
-                            row("Maximum", Fmt.L(model.heightReadings.max() ?? 0, model.units))
+                            row("Moyenne", Fmt.S(model.heightReadings.reduce(0, +) / Double(model.heightReadings.count), model.units))
+                            row("Maximum", Fmt.S(model.heightReadings.max() ?? 0, model.units))
                         }
                     }
                 } else {
                 Section(model.mode == .scan ? "Base du tas" : "Mesures") {
                     row("Points", "\(model.mode == .scan ? model.basePoints.count : model.contour.count)")
-                    row("Périmètre", Fmt.L(model.perimeter, model.units))
+                    row("Périmètre", Fmt.S(model.perimeter, model.units))
                     row("Aire (en plan)", Fmt.area(model.area, imperial: model.imperial))
                     if model.mode != .scan && model.contour.count >= 3 {
                         Toggle("Équerrer les coins (±8°)", isOn: $model.squareCorners)
@@ -231,8 +231,8 @@ struct ResultsView: View {
                 if model.mode == .scan {
                     Section {
                         if let s = model.scan {
-                            row("Hauteur maximale", Fmt.L(s.maxHeight, model.units))
-                            row("Hauteur moyenne", model.depth.map { Fmt.L($0, model.units) } ?? "–")
+                            row("Hauteur maximale", Fmt.S(s.maxHeight, model.units))
+                            row("Hauteur moyenne", model.depth.map { Fmt.S($0, model.units) } ?? "–")
                             row("Couverture du scan", "\(Int((s.coverage * 100).rounded())) %")
                             if s.coverage < 0.6 {
                                 Text("Scan incomplet : faites un autre tour du tas en visant le dessus, puis Recalculer.")
@@ -253,14 +253,14 @@ struct ResultsView: View {
                             .keyboardType(.decimalPad)
                     } else {
                         ForEach(Array(model.depthReadings.enumerated()), id: \.offset) { i, d in
-                            row("Point de fond \(i + 1)", Fmt.L(d, model.units))
+                            row("Point de fond \(i + 1)", Fmt.S(d, model.units))
                         }
                         if model.depthReadings.isEmpty {
                             Text("Mode Profondeur : visez le fond et posez un ou plusieurs points.")
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    row("Profondeur moyenne", model.depth.map { Fmt.L($0, model.units) } ?? "–")
+                    row("Profondeur moyenne", model.depth.map { Fmt.S($0, model.units) } ?? "–")
                 } header: { Text("Profondeur") }
                 }
 
@@ -292,7 +292,7 @@ struct ResultsView: View {
                     if model.material.density(model.humidity) > 0 {
                         row("Masse volumique", "≈ \(Fmt.num(model.material.density(model.humidity), 2)) t/m³")
                     }
-                    row("À commander", model.orderVolume.map { "\(Fmt.num($0)) m³ · \(Fmt.yd3($0))" } ?? "–")
+                    row("À commander", model.orderVolume.map { Fmt.V($0, model.units) } ?? "–")
                     if let t = model.tonnes { row("Poids approx.", "\(Fmt.num(t, 1)) t") }
                     Text("Le foisonnement convertit un volume en place (sol non excavé) en volume en vrac (camion). Un tas déjà excavé est déjà foisonné : choisissez « Aucun » pour son volume réel.")
                         .font(.caption).foregroundStyle(.secondary)

@@ -14,6 +14,13 @@ enum PlanUnits: String, CaseIterable, Identifiable {
         case .mm: return "\(Fmt.num(m * 1000, 0)) mm"
         }
     }
+    var pref: UnitPref { self == .imperial ? .imperial : (self == .mm ? .mm : .metric) }
+    var isImperial: Bool { self == .imperial }
+    func opening(_ w: Double, _ h: Double) -> String {
+        self == .both ? "\(Fmt.opening(w, h, .imperial)) (\(Fmt.opening(w, h, .metric)))" : Fmt.opening(w, h, pref)
+    }
+    func small(_ m: Double) -> String { self == .both ? "\(Fmt.S(m, .imperial)) (\(Fmt.S(m, .metric)))" : Fmt.S(m, pref) }
+
     func area(_ a: Double) -> String {
         switch self {
         case .metric: return "\(Fmt.num(a)) m²"
@@ -161,7 +168,9 @@ struct MeasurePlanPage: View {
         return CGSize(width: 540, height: extra == 0 ? 500 : (extra == 1 ? 430 : 370))
     }
     private var extent: (w: Double, h: Double) { outlineExtent(measure) }
-    private var scaleN: Int { PlanScale.best(width: extent.w, height: extent.h, boxW: box.width - 80, boxH: box.height - 80) }
+    private var scaleN: Int {
+        PlanScale.best(width: extent.w, height: extent.h, boxW: box.width - 80, boxH: box.height - 80, imperial: options.units.isImperial)
+    }
     private var marks: [DepthMark] { measure.depthMarks ?? [] }
 
     var body: some View {
@@ -173,8 +182,9 @@ struct MeasurePlanPage: View {
 
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("Échelle 1:\(scaleN)").font(.system(size: 12, weight: .bold))
-                    ScaleBar(n: scaleN, length: PlanScale.barLength(drawingWidth: extent.w))
+                    Text("Échelle \(PlanScale.label(scaleN, imperial: options.units.isImperial))").font(.system(size: 12, weight: .bold))
+                    ScaleBar(n: scaleN, length: PlanScale.barLength(drawingWidth: extent.w, imperial: options.units.isImperial),
+                             imperial: options.units.isImperial)
                     Text("Imprimer à 100 % (taille réelle), papier Lettre.").font(.system(size: 7))
                 }
                 Spacer()
@@ -199,7 +209,7 @@ struct MeasurePlanPage: View {
                         .font(.system(size: 10, weight: .bold))
                     let lines = ops.enumerated().map { i, o -> String in
                         let n = ops[..<i].filter { $0.type == o.type }.count + 1
-                        return "\(o.prefix)\(n) \(o.label) : \(options.units.len(o.width)) × \(options.units.len(o.height))" + (o.sill > 0.05 ? ", allège \(options.units.len(o.sill))" : "")
+                        return "\(o.prefix)\(n) \(o.label) : \(options.units.opening(o.width, o.height))" + (o.sill > 0.05 ? ", allège \(options.units.small(o.sill))" : "")
                     }
                     ForEach(0..<Int(ceil(Double(lines.count) / 2)), id: \.self) { r in
                         HStack(spacing: 12) {
@@ -220,7 +230,7 @@ struct MeasurePlanPage: View {
                         ForEach(0..<Int(ceil(Double(marks.count) / Double(cols))), id: \.self) { r in
                             HStack(spacing: 12) {
                                 ForEach(r * cols..<min(marks.count, (r + 1) * cols), id: \.self) { i in
-                                    Text("P\(i + 1) : \(options.units.len(marks[i].d))").frame(width: 120, alignment: .leading)
+                                    Text("P\(i + 1) : \(options.units.small(marks[i].d))").frame(width: 120, alignment: .leading)
                                 }
                             }
                         }
@@ -230,7 +240,7 @@ struct MeasurePlanPage: View {
                     }
                 }
             }
-            Text("Mesures prises avec Métré AR (ARKit/LiDAR). Précision de l'ordre de quelques centimètres : vérifier les cotes critiques au ruban.")
+            Text("Mesures prises avec Métré AR (ARKit/LiDAR). Précision de l'ordre de ½ à 1 po : vérifier les cotes critiques au ruban.")
                 .font(.system(size: 7)).foregroundStyle(.gray)
         }
     }
@@ -282,7 +292,7 @@ struct PlanDrawing: View {
             func P(_ x: Double, _ z: Double) -> CGPoint { CGPoint(x: ox + x * ppm, y: oz + z * ppm) }
 
             if options.grid {
-                let step = PlanScale.gridStep(n)
+                let step = PlanScale.gridStep(n, imperial: options.units.isImperial)
                 var grid = Path()
                 var gx = ceil(-ox / ppm / step) * step
                 while P(gx, 0).x <= size.width { grid.move(to: CGPoint(x: P(gx, 0).x, y: 0)); grid.addLine(to: CGPoint(x: P(gx, 0).x, y: size.height)); gx += step }
@@ -290,7 +300,7 @@ struct PlanDrawing: View {
                 while P(0, gz).y <= size.height { grid.move(to: CGPoint(x: 0, y: P(0, gz).y)); grid.addLine(to: CGPoint(x: size.width, y: P(0, gz).y)); gz += step }
                 ctx.stroke(grid, with: .color(.gray.opacity(0.25)), lineWidth: 0.4)
                 if !compact {
-                    ctx.draw(Text("Grille : \(options.units == .imperial ? Fmt.len(step, imperial: true) : "\(Fmt.num(step)) m")")
+                    ctx.draw(Text("Grille : \(options.units.isImperial ? Fmt.ftIn(step) : "\(Fmt.num(step)) m")")
                                 .font(.system(size: 7)).foregroundColor(.gray),
                              at: CGPoint(x: 6, y: 8), anchor: .leading)
                 }
@@ -364,7 +374,7 @@ struct PlanDrawing: View {
                 if !compact {
                     var ox = c.x - P(cx, cz).x, oz = c.y - P(cx, cz).y
                     let ol = max(hypot(ox, oz), 1e-9); ox /= ol; oz /= ol
-                    label("\(o.prefix)\(opCount[o.type]!) \(Fmt.num(o.width))×\(Fmt.num(o.height))",
+                    label("\(o.prefix)\(opCount[o.type]!) \(options.units.opening(o.width, o.height))",
                           at: CGPoint(x: c.x - ox * 14, y: c.y - oz * 14),
                           color: o.type == "fenetre" ? .blue : (o.type == "porte" ? Color(red: 0.45, green: 0.25, blue: 0.1) : .orange))
                 }
@@ -373,7 +383,7 @@ struct PlanDrawing: View {
                 for (i, d) in geo.marks.enumerated() {
                     let q = P(d.x, d.z)
                     ctx.fill(Path(ellipseIn: CGRect(x: q.x - 3, y: q.y - 3, width: 6, height: 6)), with: .color(.blue))
-                    label("P\(i + 1) \(options.units.len(d.d))", at: CGPoint(x: q.x, y: q.y - 9), color: .blue)
+                    label("P\(i + 1) \(options.units.small(d.d))", at: CGPoint(x: q.x, y: q.y - 9), color: .blue)
                 }
             }
             label(options.units.area(measure.area), at: P(cx, cz), bold: true)
@@ -384,6 +394,7 @@ struct PlanDrawing: View {
 struct ScaleBar: View {
     let n: Int
     let length: Double
+    var imperial = false
 
     var body: some View {
         let w = length * PlanScale.pointsPerMeter(n)
@@ -397,7 +408,7 @@ struct ScaleBar: View {
             HStack {
                 Text("0")
                 Spacer(minLength: 2)
-                Text("\(Fmt.num(length)) m")
+                Text(imperial ? "\(Fmt.num(length / U.ft, 0)) pi" : "\(Fmt.num(length)) m")
             }
             .font(.system(size: 7))
             .frame(width: max(w, 40))
@@ -453,8 +464,8 @@ struct OverviewPage: View {
                 }
             }
             HStack(alignment: .bottom, spacing: 16) {
-                Text("Échelle commune 1:\(n)").font(.system(size: 12, weight: .bold))
-                ScaleBar(n: n, length: barLength)
+                Text("Échelle commune \(PlanScale.label(n, imperial: options.units.isImperial))").font(.system(size: 12, weight: .bold))
+                ScaleBar(n: n, length: barLength, imperial: options.units.isImperial)
                 Spacer()
                 Text("Chaque mesure est dessinée séparément : leur position relative sur le terrain n'est pas représentée.")
                     .font(.system(size: 7)).multilineTextAlignment(.trailing).frame(width: 220, alignment: .trailing)
@@ -486,7 +497,7 @@ struct QuantitiesPage: View {
                 ForEach(Array(rows.enumerated()), id: \.offset) { i, m in
                     line(["\(first + i)", m.name, kindLabel(m),
                           m.area > 0 ? options.units.area(m.area) : "–",
-                          m.depth > 0 ? options.units.len(m.depth) : "–",
+                          m.depth > 0 ? options.units.small(m.depth) : "–",
                           m.volume > 0 ? options.units.vol(m.volume) : "–",
                           m.order > 0 && m.order != m.volume ? options.units.vol(m.order) : (m.volume > 0 ? "=" : "–"),
                           m.tonnes > 0 ? Fmt.num(m.tonnes, 1) : "–"])
@@ -629,8 +640,9 @@ enum PlanDocs {
             let cell = OverviewPage.cell(min(per, draw.count))
             let maxW = draw.map { outlineExtent($0).w }.max() ?? 1
             let maxH = draw.map { outlineExtent($0).h }.max() ?? 1
-            let n = PlanScale.best(width: maxW, height: maxH, boxW: cell.width - 30, boxH: cell.height - 56)
-            let bar = PlanScale.barLength(drawingWidth: maxW)
+            let imp = options.units.isImperial
+            let n = PlanScale.best(width: maxW, height: maxH, boxW: cell.width - 30, boxH: cell.height - 56, imperial: imp)
+            let bar = PlanScale.barLength(drawingWidth: maxW, imperial: imp)
             for start in stride(from: 0, to: draw.count, by: per) {
                 let chunk = Array(draw[start..<min(draw.count, start + per)])
                 makers.append { p, t in
@@ -771,7 +783,7 @@ struct PlanScreen: View {
                 Button("Annuler", role: .cancel) {}
             } message: {
                 let sq = m.squared()
-                Text("Les côtés à moins de 8° de l'équerre sont redressés à 90° ; les côtés en biais sont conservés. Aire : \(Fmt.num(m.area)) → \(Fmt.num(sq.measure.area)) m².")
+                Text("Les côtés à moins de 8° de l'équerre sont redressés à 90° ; les côtés en biais sont conservés. Aire : \(Fmt.A(m.area)) → \(Fmt.A(sq.measure.area)).")
             }
         } else {
             Text("Mesure supprimée.").foregroundStyle(.secondary)

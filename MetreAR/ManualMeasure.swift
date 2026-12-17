@@ -108,9 +108,9 @@ struct ManualMeasureForm: View {
                     }
                 }
                 Section("Résultat") {
-                    if let a = area { row("Aire", "\(Fmt.num(a)) m² · \(Fmt.num(a / U.ft2, 1)) pi²") }
-                    row("Volume", volume.map { "\(Fmt.num($0, 3)) m³ · \(Fmt.yd3($0))" } ?? "–")
-                    row("À commander", order.map { "\(Fmt.num($0)) m³ · \(Fmt.yd3($0))" } ?? "–")
+                    if let a = area { row("Aire", Fmt.A(a, imperial ? .imperial : .metric)) }
+                    row("Volume", volume.map { Fmt.V($0, imperial ? .imperial : .metric) } ?? "–")
+                    row("À commander", order.map { Fmt.V($0, imperial ? .imperial : .metric) } ?? "–")
                     if let t = tonnes { row("Poids approx.", "≈ \(Fmt.num(t, 1)) t") }
                 }
             }

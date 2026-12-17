@@ -81,7 +81,7 @@ extension SavedMeasure {
 
     /// Surface de murs nette : périmètre × hauteur, moins les ouvertures.
     var netWallArea: Double {
-        let h = wallHeight ?? 2.44
+        let h = wallHeight ?? 8 * U.ft
         return max(0, perimeter * h - (openings ?? []).reduce(0) { $0 + $1.width * $1.height })
     }
 
@@ -421,14 +421,14 @@ final class ClientStore: ObservableObject {
                 return "\(m.name) : " + (m.depthMarks ?? []).map { Fmt.len($0.d, imperial: false) }.joined(separator: ", ")
             }
             if m.volume == 0 {
-                return "\(m.name) : aire \(Fmt.num(m.area)) m², périmètre \(Fmt.num(m.perimeter)) m"
+                return "\(m.name) : aire \(Fmt.A(m.area)), périmètre \(Fmt.L(m.perimeter))"
             }
-            var t = "\(m.name)\(m.material.isEmpty ? "" : " (\(m.material))") : aire \(Fmt.num(m.area)) m², prof./haut. \(Fmt.num(m.depth * 100, 1)) cm, volume \(Fmt.num(m.volume)) m³"
-            if m.order != m.volume { t += ", commande \(Fmt.num(m.order)) m³ (\(Fmt.yd3(m.order)))" }
+            var t = "\(m.name)\(m.material.isEmpty ? "" : " (\(m.material))") : aire \(Fmt.A(m.area)), prof./haut. \(Fmt.S(m.depth)), volume \(Fmt.V(m.volume))"
+            if m.order != m.volume { t += ", commande \(Fmt.V(m.order))" }
             if m.tonnes > 0 { t += ", ≈ \(Fmt.num(m.tonnes, 1)) t" }
             return t
         }
-        lines.append("TOTAL : \(Fmt.num(p.totalVolume)) m³, commande \(Fmt.num(p.totalOrder)) m³ (\(Fmt.yd3(p.totalOrder)))"
+        lines.append("TOTAL : \(Fmt.V(p.totalVolume)), commande \(Fmt.V(p.totalOrder))"
                      + (p.totalTonnes > 0 ? ", ≈ \(Fmt.num(p.totalTonnes, 1)) t" : ""))
         return lines.joined(separator: "\n")
     }

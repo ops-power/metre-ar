@@ -488,3 +488,65 @@ enum Framing {
         return r
     }
 }
+
+
+// MARK: - Pouces et échelles impériales
+
+extension Fmt {
+    static let eighths = ["", "⅛", "¼", "⅜", "½", "⅝", "¾", "⅞"]
+
+    /// Pouces seulement, au 1/8 : 36″, 35 ½″ (portes, fenêtres, profondeurs).
+    static func inches(_ m: Double) -> String {
+        let e = Int((abs(m) / U.inch * 8).rounded())
+        let i = e / 8, f = eighths[e % 8]
+        return i == 0 && !f.isEmpty ? "\(f)″" : "\(i)\(f.isEmpty ? "" : " " + f)″"
+    }
+
+    /// Petite dimension (moins de 4 pi) : en pouces en impérial, sinon comme L().
+    static func S(_ m: Double, _ u: UnitPref = .current) -> String {
+        u == .imperial && abs(m) < 4 * U.ft ? inches(m) : L(m, u)
+    }
+
+    /// Dimension d'une ouverture : 36″ × 80″ · 0,91 × 2,03 m · 914 × 2 032 mm.
+    static func opening(_ w: Double, _ h: Double, _ u: UnitPref = .current) -> String {
+        switch u {
+        case .imperial: return "\(inches(w)) × \(inches(h))"
+        case .metric: return "\(num(w)) × \(num(h)) m"
+        case .mm: return "\(num(w * 1000, 0)) × \(num(h * 1000, 0)) mm"
+        }
+    }
+}
+
+extension PlanScale {
+    /// Échelles d'architecte impériales : (1:N, libellé).
+    static let imperialScales: [(n: Int, label: String)] = [
+        (12, "1″ = 1′-0″"), (16, "¾″ = 1′-0″"), (24, "½″ = 1′-0″"), (32, "⅜″ = 1′-0″"), (48, "¼″ = 1′-0″"),
+        (64, "³⁄₁₆″ = 1′-0″"), (96, "⅛″ = 1′-0″"), (192, "¹⁄₁₆″ = 1′-0″"), (384, "¹⁄₃₂″ = 1′-0″"), (768, "¹⁄₆₄″ = 1′-0″"),
+    ]
+
+    static func best(width w: Double, height h: Double, boxW: Double, boxH: Double, imperial: Bool) -> Int {
+        guard imperial else { return best(width: w, height: h, boxW: boxW, boxH: boxH) }
+        for s in imperialScales where w * pointsPerMeter(s.n) <= boxW && h * pointsPerMeter(s.n) <= boxH { return s.n }
+        return imperialScales[imperialScales.count - 1].n
+    }
+
+    static func label(_ n: Int, imperial: Bool) -> String {
+        if imperial, let s = imperialScales.first(where: { $0.n == n }) { return "\(s.label)  (1:\(n))" }
+        return "1:\(n)"
+    }
+
+    /// Barre d'échelle en pieds ronds (renvoie des mètres).
+    static func barLength(drawingWidth w: Double, imperial: Bool) -> Double {
+        guard imperial else { return barLength(drawingWidth: w) }
+        let target = max(w / U.ft / 4, 1)
+        let nice: [Double] = [1, 2, 4, 5, 8, 10, 16, 20, 25, 50, 100, 200]
+        return (nice.last(where: { $0 <= target }) ?? 1) * U.ft
+    }
+
+    /// Grille en pieds ronds (renvoie des mètres), lignes à au moins ~14 points.
+    static func gridStep(_ n: Int, imperial: Bool) -> Double {
+        guard imperial else { return gridStep(n) }
+        let ppm = pointsPerMeter(n)
+        return ([0.5, 1, 2, 5, 10, 20, 50, 100].first(where: { $0 * U.ft * ppm >= 14 }) ?? 100) * U.ft
+    }
+}

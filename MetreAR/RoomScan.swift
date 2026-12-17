@@ -174,9 +174,9 @@ struct RoomSaveSheet: View {
             Form {
                 Section("Pièce") {
                     TextField("Nom (ex. Salon)", text: $name)
-                    LabeledContent("Plancher", value: "\(Fmt.num(result.area)) m² · \(Fmt.num(result.area / U.ft2, 1)) pi²")
-                    LabeledContent("Périmètre", value: "\(Fmt.num(result.perimeter)) m")
-                    LabeledContent("Hauteur des murs", value: "\(Fmt.len(result.wallHeight, imperial: false)) · \(Fmt.len(result.wallHeight, imperial: true))")
+                    LabeledContent("Plancher", value: Fmt.A(result.area))
+                    LabeledContent("Périmètre", value: Fmt.L(result.perimeter))
+                    LabeledContent("Hauteur des murs", value: Fmt.L(result.wallHeight))
                 }
                 Section("Ossature (estimation)") {
                     let p = result.outline
@@ -191,7 +191,7 @@ struct RoomSaveSheet: View {
                 Section("Portes, fenêtres et ouvertures (\(result.openings.count))") {
                     if result.openings.isEmpty { Text("Aucune détectée.").foregroundStyle(.secondary) }
                     ForEach(Array(result.openings.enumerated()), id: \.offset) { _, o in
-                        LabeledContent(o.label, value: "\(Fmt.num(o.width)) × \(Fmt.num(o.height)) m" + (o.sill > 0.05 ? " · allège \(Fmt.num(o.sill)) m" : ""))
+                        LabeledContent(o.label, value: Fmt.opening(o.width, o.height) + (o.sill > 0.05 ? " · allège \(Fmt.S(o.sill))" : ""))
                     }
                 }
             }

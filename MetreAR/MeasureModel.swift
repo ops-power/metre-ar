@@ -166,7 +166,7 @@ final class MeasureModel: ObservableObject {
             if !hasLiDAR { return "Le scan demande un iPhone Pro (capteur LiDAR)." }
             if basePoints.count < 3 { return "1. Posez des points au sol tout autour de la base du tas." }
             if computing { return "Calcul du volume…" }
-            if scan == nil { return "2. Tournez lentement autour du tas (1 à 2 m) en visant le dessus, puis Calculer." }
+            if scan == nil { return "2. Tournez lentement autour du tas (à 3 à 6 pi) en visant le dessus, puis Calculer." }
             return "Volume calculé. Faites un autre tour puis Calculer pour affiner."
         }
     }
@@ -336,7 +336,7 @@ final class MeasureModel: ObservableObject {
             let segs = n >= 3 ? n : n - 1
             for i in 0..<segs {
                 let a = contour[i], b = contour[(i + 1) % n]
-                add("c\(i)", (a + b) / 2, Fmt.L(Calc.distance(a, b), units), jaune)
+                add("c\(i)", (a + b) / 2, Fmt.S(Calc.distance(a, b), units), jaune)
             }
         }
         // Angle de chaque coin du contour : vert si d'équerre (±1,5°), orange sinon
@@ -350,17 +350,17 @@ final class MeasureModel: ObservableObject {
         if nb >= 2 {
             for i in 0..<(nb >= 3 ? nb : nb - 1) {
                 let a = basePoints[i], b = basePoints[(i + 1) % nb]
-                add("b\(i)", (a + b) / 2, Fmt.L(Calc.distance(a, b), units), .orange)
+                add("b\(i)", (a + b) / 2, Fmt.S(Calc.distance(a, b), units), .orange)
             }
         }
         for i in stride(from: 0, to: heightPoints.count - 1, by: 2) {
             let a = heightPoints[i], b = heightPoints[i + 1]
-            add("h\(i)", (a + b) / 2, "H " + Fmt.L(Double(abs(b.y - a.y)), units), .green)
+            add("h\(i)", (a + b) / 2, "H " + Fmt.S(Double(abs(b.y - a.y)), units), .green)
         }
         if let r = refY {
             for (i, p) in depthPoints.enumerated() {
                 let top = SIMD3(p.x, r, p.z)
-                add("d\(i)", (p + top) / 2, Fmt.L(Double(abs(r - p.y)), units), .cyan)
+                add("d\(i)", (p + top) / 2, Fmt.S(Double(abs(r - p.y)), units), .cyan)
             }
         }
         labels = out
@@ -368,13 +368,13 @@ final class MeasureModel: ObservableObject {
         var live: String?
         if let t = target {
             if mode == .height, heightPoints.count % 2 == 1, let last = heightPoints.last {
-                live = "H " + Fmt.L(Double(abs(t.y - last.y)), units)
+                live = "H " + Fmt.S(Double(abs(t.y - last.y)), units)
             } else if mode == .scan, let last = basePoints.last {
-                live = Fmt.L(Calc.distance(last, t), units)
+                live = Fmt.S(Calc.distance(last, t), units)
             } else if mode == .contour, let last = contour.last {
-                live = Fmt.L(Calc.distance(last, t), units)
+                live = Fmt.S(Calc.distance(last, t), units)
             } else if mode == .depth, let r = refY {
-                live = "Prof. " + Fmt.L(Double(abs(r - t.y)), units)
+                live = "Prof. " + Fmt.S(Double(abs(r - t.y)), units)
             }
         }
         if live != liveText { liveText = live }

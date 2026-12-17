@@ -28,6 +28,24 @@ func parseFeet(_ s: String) -> Double? {
     return total > 0 ? total : nil
 }
 
+/// Longueur tapée selon l'unité → mètres. Impérial : pouces, ou pieds-pouces avec ′ (ex. 6'8).
+func parseLen(_ s: String, _ u: UnitPref) -> Double? {
+    let t = s.trimmingCharacters(in: .whitespaces)
+    if u == .imperial {
+        if t.contains("'") || t.contains("′") { return parseFeet(t) }
+        var inches = 0.0
+        for piece in t.replacingOccurrences(of: ",", with: ".").replacingOccurrences(of: "\"", with: "").split(separator: " ") {
+            if piece.contains("/") {
+                let f = piece.split(separator: "/")
+                if f.count == 2, let a = Double(f[0]), let b = Double(f[1]), b != 0 { inches += a / b }
+            } else if let v = Double(piece) { inches += v } else { return nil }
+        }
+        return t.isEmpty ? nil : inches * U.inch
+    }
+    guard let v = Double(t.replacingOccurrences(of: ",", with: ".")) else { return nil }
+    return u == .mm ? v / 1000 : v
+}
+
 /// Calcul du bois d'ossature : montants, bouts courts, lisses et sablières, linteaux, marge.
 struct FramingView: View {
     let title: String

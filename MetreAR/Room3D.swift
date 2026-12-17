@@ -8,7 +8,7 @@ enum RoomScene {
     static func make(_ m: SavedMeasure) -> SCNScene {
         let scene = SCNScene()
         let pts = m.outline ?? []
-        let h = m.wallHeight ?? 2.44
+        let h = m.wallHeight ?? 8 * U.ft
         guard pts.count >= 3 else { return scene }
 
         // Plancher (SCNShape est dessiné dans le plan x-y : on le couche à l'horizontale)
@@ -56,7 +56,7 @@ enum RoomScene {
             node.eulerAngles.y = Float(-o.angle)
             scene.rootNode.addChildNode(node)
 
-            let txt = "\(o.prefix)\(count[o.type]!)  \(Fmt.num(o.width)) × \(Fmt.num(o.height)) m"
+            let txt = "\(o.prefix)\(count[o.type]!)  \(Fmt.opening(o.width, o.height))"
             let label = textNode(txt)
             label.position = SCNVector3(o.x, o.sill + o.height + 0.18, o.z)
             scene.rootNode.addChildNode(label)
@@ -96,7 +96,7 @@ enum RoomScene {
         let cam = SCNNode()
         cam.camera = SCNCamera()
         cam.camera?.zFar = 500
-        cam.position = SCNVector3(cx + size * 0.35, size * 1.1 + (m.wallHeight ?? 2.44), cz + size * 1.0)
+        cam.position = SCNVector3(cx + size * 0.35, size * 1.1 + (m.wallHeight ?? 8 * U.ft), cz + size * 1.0)
         cam.look(at: SCNVector3(cx, 0, cz))
         return cam
     }
@@ -146,12 +146,12 @@ struct Room3DView: View {
                     }
                 List {
                     Section("Surfaces") {
-                        LabeledContent("Plancher", value: "\(Fmt.num(m.area)) m² · \(Fmt.num(m.area / U.ft2, 1)) pi²")
-                        LabeledContent("Murs (nets, sans ouvertures)", value: "\(Fmt.num(m.netWallArea)) m²")
-                        Stepper(value: Binding(get: { m.wallHeight ?? 2.44 }, set: { v in
-                            var n = m; n.wallHeight = v; store.update(measure: n, in: projectID)
-                        }), in: 1.5...6, step: 0.05) {
-                            LabeledContent("Hauteur des murs", value: "\(Fmt.num(m.wallHeight ?? 2.44)) m · \(Fmt.len(m.wallHeight ?? 2.44, imperial: true))")
+                        LabeledContent("Plancher", value: Fmt.A(m.area))
+                        LabeledContent("Murs (nets, sans ouvertures)", value: Fmt.A(m.netWallArea))
+                        Stepper(value: Binding(get: { ((m.wallHeight ?? 8 * U.ft) / U.inch).rounded() }, set: { v in
+                            var n = m; n.wallHeight = v * U.inch; store.update(measure: n, in: projectID)
+                        }), in: 60...240, step: 1) {
+                            LabeledContent("Hauteur des murs", value: Fmt.L(m.wallHeight ?? 8 * U.ft))
                         }
                     }
                     Section {
@@ -164,7 +164,7 @@ struct Room3DView: View {
                         ForEach(Array(list.enumerated()), id: \.element.id) { i, o in
                             let n = list[..<i].filter { $0.type == o.type }.count + 1
                             LabeledContent("\(o.prefix)\(n) · \(o.label)",
-                                           value: "\(Fmt.num(o.width)) × \(Fmt.num(o.height)) m" + (o.sill > 0.05 ? " · allège \(Fmt.num(o.sill)) m" : ""))
+                                           value: Fmt.opening(o.width, o.height) + (o.sill > 0.05 ? " · allège \(Fmt.S(o.sill))" : ""))
                         }
                         .onDelete { idx in
                             var n = m; n.openings?.remove(atOffsets: idx); store.update(measure: n, in: projectID)
@@ -200,14 +200,16 @@ struct OpeningForm: View {
     let measure: SavedMeasure
     @State private var type = "porte"
     @State private var wall = 0
-    @State private var offset = "0,30"
-    @State private var width = "0,91"
-    @State private var height = "2,03"
+    private let u = UnitPref.current
+    @State private var offset = UnitPref.current == .imperial ? "12" : (UnitPref.current == .mm ? "300" : "0,30")
+    @State private var width = UnitPref.current == .imperial ? "36" : (UnitPref.current == .mm ? "914" : "0,91")
+    @State private var height = UnitPref.current == .imperial ? "80" : (UnitPref.current == .mm ? "2032" : "2,03")
     @State private var sill = "0"
     @Environment(\.dismiss) private var dismiss
 
     private var pts: [PlanPoint] { measure.outline ?? [] }
-    private func num(_ s: String) -> Double? { Double(s.replacingOccurrences(of: ",", with: ".").trimmingCharacters(in: .whitespaces)) }
+    /// Valeur tapée → mètres. Impérial : pouces (ou pieds-pouces avec ′, ex. 6'8).
+    private func num(_ s: String) -> Double? { parseLen(s, u) }
     private func letter(_ i: Int) -> String { i < 26 ? String(UnicodeScalar(65 + i)!) : "\(i + 1)" }
     private func wallLength(_ i: Int) -> Double {
         let a = pts[i], b = pts[(i + 1) % pts.count]
@@ -222,16 +224,20 @@ struct OpeningForm: View {
                 }
                 .pickerStyle(.segmented)
                 .onChange(of: type) {
-                    switch type {
-                    case "porte": width = "0,91"; height = "2,03"; sill = "0"
-                    case "fenetre": width = "1,20"; height = "1,20"; sill = "0,90"
-                    default: width = "1,50"; height = "2,10"; sill = "0"
+                    let d: (Double, Double, Double) = type == "porte" ? (36, 80, 0) : (type == "fenetre" ? (48, 48, 36) : (60, 82, 0))
+                    func show(_ inch: Double) -> String {
+                        switch u {
+                        case .imperial: return Fmt.num(inch, 2)
+                        case .metric: return Fmt.num(inch * U.inch, 2)
+                        case .mm: return Fmt.num(inch * U.inch * 1000, 0)
+                        }
                     }
+                    width = show(d.0); height = show(d.1); sill = show(d.2)
                 }
                 Section("Emplacement") {
                     Picker("Mur", selection: $wall) {
                         ForEach(pts.indices, id: \.self) { i in
-                            Text("\(letter(i))–\(letter((i + 1) % pts.count)) (\(Fmt.num(wallLength(i))) m)").tag(i)
+                            Text("\(letter(i))–\(letter((i + 1) % pts.count)) (\(Fmt.L(wallLength(i))))").tag(i)
                         }
                     }
                     field("Distance depuis le coin \(letter(wall))", $offset)
@@ -242,7 +248,9 @@ struct OpeningForm: View {
                     field(type == "fenetre" ? "Allège (bas de la fenêtre)" : "Seuil", $sill)
                 }
                 Section {
-                    Text("Les lettres des coins sont celles du plan coté. Dimensions en mètres.").font(.caption).foregroundStyle(.secondary)
+                    Text(u == .imperial ? "Les lettres des coins sont celles du plan coté. Dimensions en pouces (ou pieds-pouces, ex. 6'8)."
+                         : "Les lettres des coins sont celles du plan coté. Dimensions en \(u == .mm ? "millimètres" : "mètres").")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
             .navigationTitle("Ajouter une ouverture")
@@ -261,7 +269,7 @@ struct OpeningForm: View {
             Text(label)
             Spacer()
             TextField("0", text: text).keyboardType(.decimalPad).multilineTextAlignment(.trailing).frame(maxWidth: 90)
-            Text("m").foregroundStyle(.secondary)
+            Text(u == .imperial ? "po" : u.short).foregroundStyle(.secondary)
         }
     }
 
@@ -274,7 +282,7 @@ struct OpeningForm: View {
                         angle: atan2(b.z - a.z, b.x - a.x), width: w, height: h, sill: max(0, num(sill) ?? 0))
         var m = measure
         m.openings = (m.openings ?? []) + [o]
-        if m.wallHeight == nil { m.wallHeight = 2.44 }
+        if m.wallHeight == nil { m.wallHeight = 8 * U.ft }
         store.update(measure: m, in: projectID)
         dismiss()
     }
