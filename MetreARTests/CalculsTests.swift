@@ -244,4 +244,14 @@ final class CalculsTests: XCTestCase {
         // À ⅛″ = 1′ : 1 pi = 9 pt → grille de 2 pi (18 pt)
         XCTAssertEqual(PlanScale.gridStep(96, imperial: true), 2 * U.ft, accuracy: 1e-9)
     }
+
+    // MARK: Familles de matériaux
+
+    func testFamillesDeMateriaux() {
+        XCTAssertEqual(Material.named("0-¾″ (MG-20)")?.group, "Agrégats")
+        XCTAssertEqual(Material.named("Pierre nette ¾″")?.precision, "Bonne")
+        XCTAssertEqual(Material.named("Terre noire / végétale, humidité élevée")?.group, "Terres")
+        XCTAssertEqual(Material.named("Paillis")?.group, "Autre")
+        XCTAssertEqual(materials.map(\.id), Array(0..<materials.count))   // l'id sert d'index
+    }
 }

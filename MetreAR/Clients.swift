@@ -119,6 +119,18 @@ extension SavedMeasure {
     }
 }
 
+/// Entrée du bilan de matériel : seulement le matériau, le poids et le volume (pas le scan).
+struct MaterialLoad: Identifiable, Codable, Hashable {
+    var id = UUID()
+    var date = Date()
+    var material: String       // nom du matériau (ex. « 0-¾″ (MG-20) »)
+    var group: String          // famille (Agrégats, Terres…)
+    var tonnes: Double
+    var volume: Double         // m³ (0 si inconnu)
+    var note: String = ""      // fournisseur, n° de billet…
+    var source: String = "billet"   // "scan", "saisie" ou "billet"
+}
+
 struct Project: Identifiable, Codable {
     var id = UUID()
     var number: String
@@ -129,6 +141,8 @@ struct Project: Identifiable, Codable {
     var plans: [ImportedPlan]? = nil   // optionnel : absent des projets créés avant l'import
     var photos: [ProjectPhoto]? = nil
     var completedAt: Date? = nil       // date de fin ; nil = projet en cours
+    var loads: [MaterialLoad]? = nil   // bilan de matériel
+    var loadsTonnes: Double { (loads ?? []).reduce(0) { $0 + $1.tonnes } }
 
     var isDone: Bool { completedAt != nil }
     func photos(_ stage: PhotoStage) -> [ProjectPhoto] { (photos ?? []).filter { $0.stage == stage } }
@@ -288,7 +302,26 @@ final class ClientStore: ObservableObject {
         clients[l.c].projects[l.p].measures.append(m)
     }
 
-        func update(measure: SavedMeasure, in projectID: UUID) {
+        // MARK: Bilan de matériel
+
+    /// Ajoute une entrée au bilan du projet (ou au dossier « Mesures non classées »).
+    func addLoad(_ load: MaterialLoad, to projectID: UUID?) {
+        if let l = locate(projectID) {
+            clients[l.c].projects[l.p].loads = (clients[l.c].projects[l.p].loads ?? []) + [load]
+            return
+        }
+        var c = clients.first { $0.name == "Mesures non classées" } ?? Client(name: "Mesures non classées")
+        if c.projects.isEmpty { c.projects = [Project(number: "000", name: "Général", site: "")] }
+        c.projects[0].loads = (c.projects[0].loads ?? []) + [load]
+        save(client: c)
+    }
+
+    func deleteLoads(projectID: UUID, ids: [UUID]) {
+        guard let l = locate(projectID) else { return }
+        clients[l.c].projects[l.p].loads?.removeAll { ids.contains($0.id) }
+    }
+
+    func update(measure: SavedMeasure, in projectID: UUID) {
         guard let l = locate(projectID), let i = clients[l.c].projects[l.p].measures.firstIndex(where: { $0.id == measure.id }) else { return }
         clients[l.c].projects[l.p].measures[i] = measure
     }
@@ -438,6 +471,15 @@ final class ClientStore: ObservableObject {
         }
         lines.append("TOTAL : \(Fmt.V(p.totalVolume)), commande \(Fmt.V(p.totalOrder))"
                      + (p.totalTonnes > 0 ? ", ≈ \(Fmt.num(p.totalTonnes, 1)) t" : ""))
+        if !(p.loads ?? []).isEmpty {
+            lines.append("")
+            lines.append("BILAN DE MATÉRIEL")
+            let byMat = Dictionary(grouping: p.loads ?? [], by: \.material)
+            for (mat, ls) in byMat.sorted(by: { $0.key < $1.key }) {
+                lines.append("\(mat) : \(Fmt.num(ls.reduce(0) { $0 + $1.tonnes }, 1)) t (\(ls.count) entrée\(ls.count > 1 ? "s" : ""))")
+            }
+            lines.append("TOTAL : \(Fmt.num(p.loadsTonnes, 1)) t")
+        }
         return lines.joined(separator: "\n")
     }
 }

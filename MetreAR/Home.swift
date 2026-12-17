@@ -308,12 +308,17 @@ struct ProjectHub: View {
                         if p.totalVolume > 0 { Text("\(Fmt.V(p.totalVolume)) au total").monospacedDigit() }
                     }
                 }
-                if p.totalTonnes > 0 || p.totalOrder != p.totalVolume {
-                    Section("Matériel") {
-                        LabeledContent("À commander", value: Fmt.V(p.totalOrder))
-                        if p.totalTonnes > 0 { LabeledContent("Poids approx.", value: "\(Fmt.num(p.totalTonnes, 1)) t") }
+                Section("Matériel") {
+                    NavigationLink { MaterialLedgerView(store: store, projectID: p.id) } label: {
+                        LabeledContent {
+                            Text("\(Fmt.num(p.loadsTonnes, 1)) t").monospacedDigit().fontWeight(.semibold)
+                        } label: {
+                            Label("Bilan de matériel", systemImage: "scalemass")
+                        }
                     }
-                    .monospacedDigit()
+                    if p.totalOrder != p.totalVolume {
+                        LabeledContent("À commander (mesures)", value: Fmt.V(p.totalOrder)).monospacedDigit()
+                    }
                 }
                 Section {
                     if p.isDone {

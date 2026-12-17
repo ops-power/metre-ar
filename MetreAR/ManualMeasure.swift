@@ -160,6 +160,10 @@ struct ManualMeasureForm: View {
         case .volume: break
         }
         store.add(m, to: projectID)
+        if material.id != 0, let t = tonnes, t > 0 {
+            store.addLoad(MaterialLoad(material: material.name, group: material.group, tonnes: t, volume: o,
+                                       note: m.name, source: "saisie"), to: projectID)
+        }
         dismiss()
     }
 }

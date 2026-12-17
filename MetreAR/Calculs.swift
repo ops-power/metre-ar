@@ -84,12 +84,44 @@ let materials: [Material] = [
     Material(id: 2, name: "Gravier / pierre concassée", densities: [1.5, 1.6, 1.7, 1.8], swell: 15),
     Material(id: 3, name: "Sable", densities: [1.45, 1.6, 1.8, 1.95], swell: 12),
     Material(id: 4, name: "Terre / remblai", densities: [1.3, 1.5, 1.7, 1.9], swell: 25),
-    Material(id: 5, name: "Terre végétale", densities: [1.0, 1.2, 1.4, 1.6], swell: 25),
+    Material(id: 5, name: "Terre noire / végétale", densities: [1.0, 1.2, 1.4, 1.6], swell: 25),
     Material(id: 6, name: "Argile", densities: [1.4, 1.6, 1.8, 2.0], swell: 35),
     Material(id: 7, name: "Asphalte", densities: [2.3, 2.3, 2.3, 2.3]),
     Material(id: 8, name: "Paillis", densities: [0.3, 0.4, 0.55, 0.7]),
     Material(id: 9, name: "Roc dynamité", densities: [1.7, 1.75, 1.8, 1.85], swell: 60),
+    // Agrégats calibrés : densité régulière, estimation fiable (valeurs moyennes en vrac)
+    Material(id: 10, name: "Pierre nette ¾″", densities: [1.45, 1.5, 1.55, 1.6], swell: 10),
+    Material(id: 11, name: "0-¾″ (MG-20)", densities: [1.7, 1.8, 1.9, 2.0], swell: 15),
+    Material(id: 12, name: "0-2½″ (MG-56)", densities: [1.75, 1.85, 1.95, 2.05], swell: 15),
 ]
+
+extension Material {
+    /// Famille de matériaux, regroupés par comportement (densité, foisonnement, humidité).
+    var group: String {
+        switch id {
+        case 2, 10, 11, 12: return "Agrégats"
+        case 3: return "Sables"
+        case 4, 5, 6: return "Terres"
+        case 9: return "Roc"
+        case 1, 7: return "Béton et asphalte"
+        default: return "Autre"
+        }
+    }
+    /// Fiabilité d'une estimation de tonnage à partir d'un volume.
+    var precision: String {
+        switch group {
+        case "Agrégats", "Sables", "Béton et asphalte": return "Bonne"
+        case "Terres": return "Moyenne (varie avec l'humidité)"
+        default: return "Faible (marge élevée)"
+        }
+    }
+    static func named(_ name: String) -> Material? {
+        materials.first { name.hasPrefix($0.name) && $0.id != 0 }
+    }
+}
+
+/// Ordre d'affichage des familles dans le bilan.
+let materialGroups = ["Agrégats", "Sables", "Terres", "Roc", "Béton et asphalte", "Autre"]
 
 enum Fmt {
     static let fr = Locale(identifier: "fr_CA")

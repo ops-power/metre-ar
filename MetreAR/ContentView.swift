@@ -317,6 +317,17 @@ struct ResultsView: View {
                             .font(.headline)
                     }
                     .disabled(!model.canSave || saving)
+                    if model.usesMaterial && model.material.id != 0, let t = model.tonnes {
+                        Button {
+                            addToLedger()
+                            model.reset()
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { onSaved() }
+                        } label: {
+                            Label("Ajouter au bilan seulement (≈ \(Fmt.num(t, 1)) t, sans le scan)", systemImage: "scalemass")
+                        }
+                        .disabled(saving)
+                    }
                 } header: { Text("Enregistrer") } footer: {
                     Text(model.canSave
                          ? "Enregistré dans le projet choisi, avec une photo et le contour pour le plan à l'échelle."
@@ -337,12 +348,22 @@ struct ResultsView: View {
         HStack { Text(k); Spacer(); Text(v).monospacedDigit().foregroundStyle(.secondary) }
     }
 
+    /// Garde seulement le matériau, les tonnes et le volume dans le bilan du projet.
+    private func addToLedger() {
+        guard model.usesMaterial, model.material.id != 0, let t = model.tonnes, t > 0 else { return }
+        let n = name.trimmingCharacters(in: .whitespaces)
+        store.addLoad(MaterialLoad(material: model.material.name, group: model.material.group, tonnes: t,
+                                   volume: model.orderVolume ?? 0, note: n, source: "scan"),
+                      to: store.activeProjectID)
+    }
+
     private func finish(_ item: SavedMeasure) {
         saving = true
         model.snapshot { img in
             var it = item
             it.photo = img.flatMap { store.savePhoto($0) }
             store.add(it)
+            addToLedger()
             model.reset()
             dismiss()
             // Ferme aussi l'écran de mesure : la caméra s'arrête et on revient au projet
