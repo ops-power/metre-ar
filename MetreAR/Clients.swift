@@ -51,6 +51,7 @@ struct SavedMeasure: Identifiable, Codable {
     var openings: [Opening]?
     var roomFile: String?      // modèle USDZ de RoomPlan (Documents/)
     var walls: [WallSeg]?      // murs réels du scan de pièce
+    var author: String?        // qui a pris la mesure
 }
 
 /// Plan importé (PDF ou image) rangé dans un projet.
@@ -80,6 +81,7 @@ struct ProjectPhoto: Identifiable, Codable, Hashable {
     var fileName: String
     var stage: PhotoStage
     var date = Date()
+    var author: String?
 }
 
 extension SavedMeasure {
@@ -129,6 +131,7 @@ struct MaterialLoad: Identifiable, Codable, Hashable {
     var volume: Double         // m³ (0 si inconnu)
     var note: String = ""      // fournisseur, n° de billet…
     var source: String = "billet"   // "scan", "saisie" ou "billet"
+    var author: String?
 }
 
 struct Project: Identifiable, Codable {
@@ -142,6 +145,15 @@ struct Project: Identifiable, Codable {
     var photos: [ProjectPhoto]? = nil
     var completedAt: Date? = nil       // date de fin ; nil = projet en cours
     var loads: [MaterialLoad]? = nil   // bilan de matériel
+    var participants: [String]? = nil  // personnes ayant travaillé sur le projet
+
+    /// Tous les noms connus : participants déclarés et auteurs des mesures, photos et entrées.
+    var people: [String] {
+        let names = (participants ?? []) + measures.compactMap(\.author) + (photos ?? []).compactMap(\.author)
+            + (loads ?? []).compactMap(\.author)
+        var seen = Set<String>()
+        return names.filter { !$0.isEmpty && seen.insert($0).inserted }
+    }
     var loadsTonnes: Double { (loads ?? []).reduce(0) { $0 + $1.tonnes } }
 
     var isDone: Bool { completedAt != nil }
@@ -286,7 +298,15 @@ final class ClientStore: ObservableObject {
     }
 
     /// Ajoute une mesure au projet actif, ou au dossier « Mesures non classées ».
+    /// Nom de la personne qui utilise cet appareil (Réglages).
+    static var myName: String? {
+        let n = UserDefaults.standard.string(forKey: "monNom")?.trimmingCharacters(in: .whitespaces) ?? ""
+        return n.isEmpty ? nil : n
+    }
+
     func add(_ m: SavedMeasure) {
+        var m = m
+        if m.author == nil { m.author = Self.myName }
         if let l = locate(activeProjectID) {
             clients[l.c].projects[l.p].measures.append(m)
             return
@@ -298,14 +318,87 @@ final class ClientStore: ObservableObject {
     }
 
     func add(_ m: SavedMeasure, to projectID: UUID) {
+        var m = m
+        if m.author == nil { m.author = Self.myName }
         guard let l = locate(projectID) else { add(m); return }
         clients[l.c].projects[l.p].measures.append(m)
     }
 
-        // MARK: Bilan de matériel
+        // MARK: Partage avec un participant (fichier .metre, sans cloud)
+
+    /// Écrit un fichier .metre : le client, ce projet et tous ses fichiers (photos, plans, modèles 3D).
+    func exportPackage(projectID: UUID) -> URL? {
+        guard let r = project(projectID) else { return nil }
+        var client = r.client
+        client.projects = [r.project]
+        var files = [String: Data]()
+        func take(_ name: String?, _ url: URL) { if let name, files[name] == nil, let d = try? Data(contentsOf: url) { files[name] = d } }
+        for m in r.project.measures {
+            take(m.photo, dir.appendingPathComponent(m.photo ?? ""))
+            take(m.roomFile, dir.appendingPathComponent(m.roomFile ?? ""))
+        }
+        for ph in r.project.photos ?? [] { take(ph.fileName, dir.appendingPathComponent(ph.fileName)) }
+        for pl in r.project.plans ?? [] { take("plans/" + pl.fileName, url(of: pl)) }
+        let pkg = ProjectPackage(exportedBy: Self.myName ?? "", client: client, files: files)
+        let safe = "Projet-\(r.project.number)".replacingOccurrences(of: "/", with: "-")
+        let out = FileManager.default.temporaryDirectory.appendingPathComponent("\(safe).metre")
+        guard let data = try? JSONEncoder().encode(pkg), (try? data.write(to: out, options: .atomic)) != nil else { return nil }
+        return out
+    }
+
+    /// Importe un fichier .metre : ajoute le client et le projet, ou fusionne avec ceux déjà présents
+    /// (seuls les éléments nouveaux sont ajoutés ; rien n'est supprimé). Renvoie un résumé.
+    func importPackage(from url: URL) -> String {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        guard let data = try? Data(contentsOf: url),
+              let pkg = try? JSONDecoder().decode(ProjectPackage.self, from: data),
+              let incoming = pkg.client.projects.first else {
+            return "Ce fichier n'est pas un projet Métré AR valide."
+        }
+        for (name, d) in pkg.files {
+            let target = name.hasPrefix("plans/") ? plansDir.appendingPathComponent(String(name.dropFirst(6)))
+                                                 : dir.appendingPathComponent(name)
+            if !FileManager.default.fileExists(atPath: target.path) { try? d.write(to: target) }
+        }
+        let who = pkg.exportedBy.isEmpty ? "" : " de \(pkg.exportedBy)"
+        if let l = locate(incoming.id) {
+            var p = clients[l.c].projects[l.p]
+            let m = incoming.measures.filter { x in !p.measures.contains { $0.id == x.id } }
+            let ph = (incoming.photos ?? []).filter { x in !(p.photos ?? []).contains { $0.id == x.id } }
+            let pl = (incoming.plans ?? []).filter { x in !(p.plans ?? []).contains { $0.id == x.id } }
+            let ld = (incoming.loads ?? []).filter { x in !(p.loads ?? []).contains { $0.id == x.id } }
+            p.measures += m
+            p.photos = (p.photos ?? []) + ph
+            p.plans = (p.plans ?? []) + pl
+            p.loads = (p.loads ?? []) + ld
+            var people = Set(p.participants ?? [])
+            people.formUnion(incoming.participants ?? [])
+            if !pkg.exportedBy.isEmpty { people.insert(pkg.exportedBy) }
+            p.participants = people.sorted()
+            clients[l.c].projects[l.p] = p
+            let total = m.count + ph.count + pl.count + ld.count
+            return total == 0 ? "Projet \(p.number)\(who) : déjà à jour, rien de nouveau."
+                : "Projet \(p.number)\(who) : \(m.count) mesure(s), \(ph.count) photo(s), \(pl.count) plan(s) et \(ld.count) entrée(s) de matériel ajoutés."
+        }
+        var p = incoming
+        if !pkg.exportedBy.isEmpty { p.participants = Array(Set((p.participants ?? []) + [pkg.exportedBy])).sorted() }
+        if let i = clients.firstIndex(where: { $0.id == pkg.client.id || $0.name.lowercased() == pkg.client.name.lowercased() }) {
+            clients[i].projects.insert(p, at: 0)
+        } else {
+            var c = pkg.client
+            c.projects = [p]
+            save(client: c)
+        }
+        return "Nouveau projet \(p.number) – \(p.name)\(who) ajouté."
+    }
+
+    // MARK: Bilan de matériel
 
     /// Ajoute une entrée au bilan du projet (ou au dossier « Mesures non classées »).
     func addLoad(_ load: MaterialLoad, to projectID: UUID?) {
+        var load = load
+        if load.author == nil { load.author = Self.myName }
         if let l = locate(projectID) {
             clients[l.c].projects[l.p].loads = (clients[l.c].projects[l.p].loads ?? []) + [load]
             return
@@ -395,7 +488,7 @@ final class ClientStore: ObservableObject {
             ? (img.preparingThumbnail(of: CGSize(width: img.size.width * 2400 / side, height: img.size.height * 2400 / side)) ?? img)
             : img
         guard let name = savePhoto(small) else { return }
-        clients[l.c].projects[l.p].photos = (clients[l.c].projects[l.p].photos ?? []) + [ProjectPhoto(fileName: name, stage: stage)]
+        clients[l.c].projects[l.p].photos = (clients[l.c].projects[l.p].photos ?? []) + [ProjectPhoto(fileName: name, stage: stage, author: Self.myName)]
     }
 
     func move(photo: ProjectPhoto, to stage: PhotoStage, in projectID: UUID) {
@@ -482,4 +575,14 @@ final class ClientStore: ObservableObject {
         }
         return lines.joined(separator: "\n")
     }
+}
+
+
+/// Contenu d'un fichier .metre échangé entre appareils (sans cloud).
+struct ProjectPackage: Codable {
+    var version = 1
+    var exportedBy: String
+    var exportedAt = Date()
+    var client: Client           // le client, avec un seul projet
+    var files: [String: Data]    // photos, plans importés (« plans/… »), modèles 3D
 }

@@ -11,6 +11,21 @@ targets:
     type: application
     platform: iOS
     sources: [MetreAR]
+    info:
+      path: MetreAR/Info.plist
+      properties:
+        LSSupportsOpeningDocumentsInPlace: false
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Projet Métré AR
+            CFBundleTypeRole: Editor
+            LSHandlerRank: Owner
+            LSItemContentTypes: [com.opspower.metrear.projet]
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: com.opspower.metrear.projet
+            UTTypeDescription: Projet Métré AR
+            UTTypeConformsTo: [public.data, public.content]
+            UTTypeTagSpecification:
+              public.filename-extension: [metre]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.opspower.metrear

@@ -204,11 +204,17 @@ struct SettingsView: View {
     @AppStorage("entraxe") private var spacing: Double = 16
     @AppStorage("bois") private var lumber = "2x4"
     @AppStorage("marge") private var wasteRaw = WasteRule.perTenFeet.rawValue
+    @AppStorage("monNom") private var myName = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    TextField("Votre nom (ex. Marc)", text: $myName)
+                } header: { Text("Vous") } footer: {
+                    Text("Votre nom accompagne les mesures, photos et entrées que vous ajoutez, pour savoir qui a fait quoi quand un projet est partagé.")
+                }
                 Section {
                     Picker("Unités", selection: $unitsRaw) {
                         ForEach(UnitPref.allCases) { Text($0.rawValue).tag($0.rawValue) }

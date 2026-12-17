@@ -237,8 +237,10 @@ final class CalculsTests: XCTestCase {
     }
 
     func testEchellesImperiales() {
-        // Maison de 32 × 24 pi dans une zone de 460 × 420 pt : ¼″ (1:48) trop grand, ⅛″ (1:96) tient
-        XCTAssertEqual(PlanScale.best(width: 32 * U.ft, height: 24 * U.ft, boxW: 460, boxH: 420, imperial: true), 96)
+        // Maison de 32 × 24 pi dans une zone de 460 × 420 pt : ¼″ (1:48) trop grand (576 pt), ³⁄₁₆″ (1:64) tient (432 pt)
+        XCTAssertEqual(PlanScale.best(width: 32 * U.ft, height: 24 * U.ft, boxW: 460, boxH: 420, imperial: true), 64)
+        // 50 × 40 pi : seulement à ⅛″ (1:96)
+        XCTAssertEqual(PlanScale.best(width: 50 * U.ft, height: 40 * U.ft, boxW: 460, boxH: 420, imperial: true), 96)
         XCTAssertEqual(PlanScale.label(96, imperial: true), "⅛″ = 1′-0″  (1:96)")
         XCTAssertEqual(PlanScale.barLength(drawingWidth: 32 * U.ft, imperial: true), 8 * U.ft, accuracy: 1e-9)
         // À ⅛″ = 1′ : 1 pi = 9 pt → grille de 2 pi (18 pt)

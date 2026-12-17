@@ -1,5 +1,6 @@
 import SwiftUI
 import RoomPlan
+import UniformTypeIdentifiers
 
 // MARK: - Modes de capture (caméra unifiée)
 
@@ -100,6 +101,8 @@ struct ProjectsHome: View {
     @State private var quick: CaptureKind?
     @State private var showDone = false
     @State private var settings = false
+    @State private var importing = false
+    @State private var importMessage: String?
     @AppStorage(UnitPref.key) private var unitsRaw = UnitPref.imperial.rawValue
 
     private var results: [(client: Client, project: Project)] {
@@ -122,6 +125,9 @@ struct ProjectsHome: View {
                         Label("Nouveau projet", systemImage: "plus.circle.fill")
                             .font(.title3.weight(.semibold))
                             .padding(.vertical, 6)
+                    }
+                    Button { importing = true } label: {
+                        Label("Importer un projet reçu (.metre)", systemImage: "square.and.arrow.down")
                     }
                 }
                 Section("En cours (\(ongoing.count))") {
@@ -157,6 +163,13 @@ struct ProjectsHome: View {
                 }
             }
             .sheet(isPresented: $settings) { SettingsView() }
+            .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
+                if case .success(let url) = result { importMessage = store.importPackage(from: url) }
+            }
+            .onOpenURL { url in importMessage = store.importPackage(from: url) }   // fichier reçu par AirDrop, courriel…
+            .alert("Projet importé", isPresented: Binding(get: { importMessage != nil }, set: { if !$0 { importMessage = nil } })) {
+                Button("OK") { importMessage = nil }
+            } message: { Text(importMessage ?? "") }
             .sheet(isPresented: $newProject) {
                 NewProjectSheet(store: store) { id in path.append(id) }
             }
@@ -256,6 +269,7 @@ struct ProjectHub: View {
     @State private var editProject = false
     @State private var editClient: Client?
     @State private var confirmFinish = false
+    @State private var shareURL: URL?
     @AppStorage(UnitPref.key) private var unitsRaw = UnitPref.imperial.rawValue
 
     var body: some View {
@@ -341,6 +355,9 @@ struct ProjectHub: View {
                 Menu {
                     Button { editProject = true } label: { Label("Modifier le projet", systemImage: "pencil") }
                     Button { editClient = c } label: { Label("Fiche du client", systemImage: "person.crop.circle") }
+                    Button { shareURL = store.exportPackage(projectID: p.id) } label: {
+                        Label("Envoyer à un participant", systemImage: "person.2.badge.plus")
+                    }
                     ShareLink(item: store.summary(p.id)) { Label("Partager le résumé", systemImage: "square.and.arrow.up") }
                 } label: { Image(systemName: "ellipsis.circle") }
             }
@@ -353,6 +370,9 @@ struct ProjectHub: View {
             }
             .fullScreenCover(item: $capture) { CaptureView(store: store, projectID: p.id, start: $0) }
             .sheet(isPresented: $manual) { ManualMeasureForm(store: store, projectID: p.id) }
+            .sheet(isPresented: Binding(get: { shareURL != nil }, set: { if !$0 { shareURL = nil } })) {
+                if let shareURL { ShareSheet(items: [shareURL]).presentationDetents([.medium, .large]) }
+            }
             .sheet(isPresented: $editProject) { ProjectEditForm(store: store, project: p) }
             .sheet(item: $editClient) { ClientForm(client: $0) { store.save(client: $0) } }
             .confirmationDialog("Terminer le projet \(p.number) ?", isPresented: $confirmFinish, titleVisibility: .visible) {
@@ -374,6 +394,9 @@ struct ProjectHub: View {
             Text(p.name).font(.title2.weight(.bold))
             Text("\(p.number) · \(c.name)").foregroundStyle(.secondary)
             if !p.site.isEmpty { Text(p.site).font(.subheadline) }
+            if !p.people.isEmpty {
+                Label(p.people.joined(separator: ", "), systemImage: "person.2").font(.subheadline).foregroundStyle(.secondary)
+            }
             if let d = p.completedAt {
                 Label("Terminé le \(d.formatted(date: .long, time: .omitted))", systemImage: "checkmark.seal.fill")
                     .font(.subheadline.weight(.semibold)).foregroundStyle(.green)
@@ -470,4 +493,14 @@ struct Models3DList: View {
         .navigationTitle("Vue 3D")
         .fullScreenCover(isPresented: $scanRoom) { CaptureView(store: store, projectID: projectID, start: .room) }
     }
+}
+
+
+/// Feuille de partage du système (AirDrop, Messages, Courriel, Fichiers…).
+struct ShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+    func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
 }

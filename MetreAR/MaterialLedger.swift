@@ -69,7 +69,7 @@ struct MaterialLedgerView: View {
                             Text([l.date.formatted(date: .abbreviated, time: .shortened),
                                   l.source == "scan" ? "scan" : (l.source == "saisie" ? "saisie" : "billet"),
                                   l.volume > 0 ? Fmt.V(l.volume) : nil,
-                                  l.note.isEmpty ? nil : l.note].compactMap { $0 }.joined(separator: " · "))
+                                  l.note.isEmpty ? nil : l.note, l.author.map { "par \($0)" }].compactMap { $0 }.joined(separator: " · "))
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     }
