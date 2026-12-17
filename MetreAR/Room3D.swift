@@ -173,8 +173,8 @@ struct Room3DView: View {
                         }
                     }
                     Section {
-                        NavigationLink { FramingView(measure: m) } label: {
-                            Label("Calculer l'ossature (bois)", systemImage: "hammer")
+                        NavigationLink { FramingView(measure: m, client: r.client, project: r.project) } label: {
+                            Label("Ossature et matériaux", systemImage: "hammer")
                         }
                     }
                     Section("Portes, fenêtres et ouvertures") {

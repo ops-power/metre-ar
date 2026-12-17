@@ -464,8 +464,8 @@ enum WasteRule: String, CaseIterable, Identifiable {
 struct FramingOpening { var width: Double; var height: Double; var isDoor: Bool }   // mètres
 
 struct FramingResult: Equatable {
-    var baseStuds = 0, cornerStuds = 0, openingStuds = 0, removedStuds = 0, wasteStuds = 0
-    var studs: Int { baseStuds + cornerStuds + openingStuds - removedStuds + wasteStuds }
+    var baseStuds = 0, cornerStuds = 0, openingStuds = 0, removedStuds = 0, wasteStuds = 0, tStuds = 0
+    var studs: Int { baseStuds + cornerStuds + openingStuds - removedStuds + tStuds + wasteStuds }
     var studLengthIn = 0.0
     var studLabel = ""
     var cripples = 0
@@ -580,5 +580,179 @@ extension PlanScale {
         guard imperial else { return gridStep(n) }
         let ppm = pointsPerMeter(n)
         return ([0.5, 1, 2, 5, 10, 20, 50, 100].first(where: { $0 * U.ft * ppm >= 14 }) ?? 100) * U.ft
+    }
+}
+
+
+// MARK: - Composition complète des murs et bon de commande
+
+/// Type de mur (charpente légère, Partie 9).
+enum WallType: String, CaseIterable, Identifiable, Codable {
+    case exterior = "Extérieur porteur", interiorBearing = "Intérieur porteur", partition = "Cloison"
+    var id: String { rawValue }
+    var short: String { self == .exterior ? "Ext." : (self == .interiorBearing ? "Int. porteur" : "Cloison") }
+    var bearing: Bool { self != .partition }
+    /// Faces recouvertes de gypse : l'intérieur seulement pour un mur extérieur, les deux côtés sinon.
+    var gypsumFaces: Int { self == .exterior ? 1 : 2 }
+}
+
+/// Charge supportée par les murs porteurs.
+enum LoadCase: String, CaseIterable, Identifiable {
+    case roof = "Toit seulement", roofOne = "Toit + 1 étage", roofTwo = "Toit + 2 étages"
+    var id: String { rawValue }
+    var level: Int { self == .roof ? 0 : (self == .roofOne ? 1 : 2) }
+}
+
+struct WallSpec { var length: Double; var type: WallType }   // m
+
+struct AssemblyInput {
+    var walls: [WallSpec]
+    var heightIn: Double = 96
+    var spacing: Double = 16
+    var lumber = "2x4"
+    var load: LoadCase = .roof
+    var waste: WasteRule = .perTenFeet
+    var wastePct: Double = 10
+    var corners = 0
+    var tJunctions = 0
+    var openings: [FramingOpening] = []
+    var partitionDoubleTop = true
+    var blockingRow = false
+    var gypsum4x12 = false
+    var ceilingArea: Double = 0         // m², 0 = pas de plafond
+    var sheathing = "OSB 7/16″"
+}
+
+struct OrderLine: Hashable {
+    var category: String
+    var item: String
+    var qty: Int
+    var unit: String
+    var note: String = ""
+}
+
+struct HeaderPick: Hashable { var spanIn: Double; var size: String; var lengthIn: Double; var stockFt: Int }
+
+struct AssemblyResult {
+    var framing: FramingResult
+    var headers: [HeaderPick] = []
+    var anchorBolts = 0
+    var sillPieces = 0
+    var blockingPieces = 0
+    var sheathingSheets = 0
+    var gypsumSheets = 0
+    var insulationFt2 = 0.0
+    var vaporRolls = 0
+    var airRolls = 0
+    var extNetFt2 = 0.0
+    var lines: [OrderLine] = []
+}
+
+enum Assembly {
+    /// Dimension de linteau suggérée selon la portée et la charge.
+    /// Valeur courante de chantier, à valider avec le tableau 9.23.12.3 du code ou un ingénieur.
+    static func headerSize(spanIn: Double, wall: WallType, load: LoadCase) -> String {
+        if wall == .partition { return "2x4 à plat (non porteur)" }
+        var i = spanIn <= 36 ? 0 : (spanIn <= 48 ? 1 : (spanIn <= 72 ? 2 : (spanIn <= 96 ? 3 : 4)))
+        i += load.level
+        let sizes = ["2-2x6", "2-2x8", "2-2x10", "2-2x12"]
+        return i < sizes.count ? sizes[i] : "LVL ou poutre (ingénieur)"
+    }
+
+    static func stockFeet(_ inches: Double) -> Int {
+        [8, 10, 12, 14, 16, 20].first { Double($0) * 12 >= inches - 1e-6 } ?? 20
+    }
+
+    static func compute(_ a: AssemblyInput) -> AssemblyResult {
+        let lengths = a.walls.map(\.length)
+        var f = Framing.compute(walls: lengths, wallHeight: a.heightIn * U.inch, spacing: a.spacing, corners: a.corners,
+                                openings: a.openings, waste: a.waste, wastePct: a.wastePct)
+        f.tStuds = 2 * max(0, a.tJunctions)
+        // Lisses et sablières : 1 lisse + 2 sablières pour les murs porteurs ; cloison selon le réglage
+        let bearingFt = a.walls.filter { $0.type.bearing }.reduce(0) { $0 + $1.length } / U.ft
+        let partFt = a.walls.filter { !$0.type.bearing }.reduce(0) { $0 + $1.length } / U.ft
+        f.plateLinearFt = bearingFt * 3 + partFt * (a.partitionDoubleTop ? 3 : 2)
+        f.platePieces = Int(ceil(f.plateLinearFt / 16 - 1e-9))
+        f.plateWaste = a.waste == .perTenFeet ? Int(ceil(f.plateLinearFt / 160 - 1e-9))
+            : (a.waste == .percent ? Int(ceil(Double(f.platePieces) * a.wastePct / 100 - 1e-9)) : 0)
+
+        var r = AssemblyResult(framing: f)
+        let hFt = a.heightIn / 12
+        let ext = a.walls.filter { $0.type == .exterior }
+        let extFt = ext.reduce(0) { $0 + $1.length } / U.ft
+        let openFt2 = a.openings.reduce(0) { $0 + $1.width * $1.height } / U.ft2
+        let mainType: WallType = ext.isEmpty ? (a.walls.first?.type ?? .partition) : .exterior
+
+        // Linteaux (2 plis), un par ouverture, placés sur le type de mur principal
+        r.headers = a.openings.map { o in
+            let span = o.width / U.inch
+            return HeaderPick(spanIn: span, size: headerSize(spanIn: span, wall: mainType, load: a.load),
+                              lengthIn: span + 3, stockFt: stockFeet(span + 3))
+        }
+        // Lisse d'assise et boulons d'ancrage (murs extérieurs sur la fondation) : un boulon aux 8 pi + 1 par mur
+        r.sillPieces = Int(ceil(extFt / 16 - 1e-9))
+        r.anchorBolts = ext.reduce(0) { $0 + Int(ceil($1.length / U.ft / 8 - 1e-9)) + 1 }
+        // Une rangée d'entremises à mi-hauteur
+        let allFt = lengths.reduce(0, +) / U.ft
+        r.blockingPieces = a.blockingRow ? Int(ceil(allFt / 16 - 1e-9)) : 0
+        // Surfaces (pi²) ; ouvertures retirées des murs extérieurs
+        let extGross = extFt * hFt
+        r.extNetFt2 = max(0, extGross - (ext.isEmpty ? 0 : openFt2))
+        r.sheathingSheets = Int(ceil(r.extNetFt2 * 1.10 / 32 - 1e-9))
+        r.insulationFt2 = r.extNetFt2
+        let gypFaces = a.walls.reduce(0) { $0 + $1.length / U.ft * hFt * Double($1.type.gypsumFaces) }
+        let ceilingFt2 = a.ceilingArea / U.ft2
+        let gypFt2 = max(0, gypFaces - openFt2 * (ext.isEmpty ? 2 : 1)) + ceilingFt2
+        r.gypsumSheets = Int(ceil(gypFt2 * 1.10 / (a.gypsum4x12 ? 48 : 32) - 1e-9))
+        r.vaporRolls = r.extNetFt2 + ceilingFt2 > 0 ? Int(ceil((r.extNetFt2 + ceilingFt2) * 1.10 / 1000 - 1e-9)) : 0
+        r.airRolls = extGross > 0 ? Int(ceil(extGross * 1.10 / 900 - 1e-9)) : 0
+
+        // Bon de commande
+        var L = [OrderLine]()
+        L.append(OrderLine(category: "Ossature", item: "Montants \(a.lumber) \(f.studLabel)", qty: f.studs, unit: "mcx",
+                           note: "Entraxe \(Fmt.num(a.spacing, 1))″, marge comprise"))
+        if f.cripples > 0 {
+            L.append(OrderLine(category: "Ossature", item: "Montants \(a.lumber) pour montants de remplissage",
+                               qty: Int(ceil(Double(f.cripples) / 3)), unit: "mcx", note: "\(f.cripples) bouts courts"))
+        }
+        L.append(OrderLine(category: "Ossature", item: "Lisses et sablières \(a.lumber) 16 pi", qty: f.platePieces + f.plateWaste,
+                           unit: "mcx", note: "1 lisse + sablière double"))
+        if r.blockingPieces > 0 {
+            L.append(OrderLine(category: "Ossature", item: "Entremises \(a.lumber) 16 pi", qty: r.blockingPieces, unit: "mcx",
+                               note: "1 rangée à mi-hauteur"))
+        }
+        let grouped = Dictionary(grouping: r.headers.filter { !$0.size.contains("plat") && !$0.size.contains("LVL") }) {
+            "\($0.size.replacingOccurrences(of: "2-", with: "")) \($0.stockFt) pi"
+        }
+        for (k, hs) in grouped.sorted(by: { $0.key < $1.key }) {
+            L.append(OrderLine(category: "Linteaux", item: k, qty: hs.count * 2, unit: "mcx", note: "2 plis, à valider (9.23.12.3)"))
+        }
+        let lvl = r.headers.filter { $0.size.contains("LVL") }.count
+        if lvl > 0 { L.append(OrderLine(category: "Linteaux", item: "LVL ou poutre", qty: lvl, unit: "u.", note: "Portée à faire calculer")) }
+        if r.sillPieces > 0 {
+            L.append(OrderLine(category: "Fondation", item: "Lisse d'assise \(a.lumber) traité 16 pi", qty: r.sillPieces, unit: "mcx",
+                               note: "Avec membrane d'étanchéité"))
+            L.append(OrderLine(category: "Fondation", item: "Boulons d'ancrage ½″", qty: r.anchorBolts, unit: "u.",
+                               note: "Aux 8 pi max, à valider (9.23.6)"))
+        }
+        if r.sheathingSheets > 0 {
+            L.append(OrderLine(category: "Revêtements", item: "\(a.sheathing) 4×8", qty: r.sheathingSheets, unit: "feuilles", note: "Murs extérieurs, +10 %"))
+        }
+        if r.gypsumSheets > 0 {
+            L.append(OrderLine(category: "Revêtements", item: "Gypse ½″ \(a.gypsum4x12 ? "4×12" : "4×8")", qty: r.gypsumSheets,
+                               unit: "feuilles", note: ceilingFt2 > 0 ? "Murs et plafond, +10 %" : "Murs, +10 %"))
+        }
+        if r.insulationFt2 > 0 {
+            L.append(OrderLine(category: "Isolation", item: "Isolant murs \(a.lumber == "2x6" ? "R-24 (2x6)" : "R-14 (2x4)")",
+                               qty: Int(ceil(r.insulationFt2)), unit: "pi²", note: "Valeur RSI à valider (efficacité énergétique)"))
+        }
+        if r.vaporRolls > 0 {
+            L.append(OrderLine(category: "Isolation", item: "Pare-vapeur polyéthylène 6 mil 10×100 pi", qty: r.vaporRolls, unit: "rouleaux"))
+        }
+        if r.airRolls > 0 {
+            L.append(OrderLine(category: "Isolation", item: "Pare-air 9×100 pi", qty: r.airRolls, unit: "rouleaux"))
+        }
+        r.lines = L
+        return r
     }
 }

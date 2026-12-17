@@ -256,4 +256,37 @@ final class CalculsTests: XCTestCase {
         XCTAssertEqual(Material.named("Paillis")?.group, "Autre")
         XCTAssertEqual(materials.map(\.id), Array(0..<materials.count))   // l'id sert d'index
     }
+
+    // MARK: Composition des murs
+
+    func testCompositionMurExterieur32Pieds() {
+        // Mur extérieur porteur de 32 × 8 pi, une porte de 36 × 80 po
+        let r = Assembly.compute(AssemblyInput(walls: [WallSpec(length: 32 * U.ft, type: .exterior)],
+                                               openings: [FramingOpening(width: 36 * U.inch, height: 80 * U.inch, isDoor: true)]))
+        XCTAssertEqual(r.anchorBolts, 5)                 // 32/8 + 1
+        XCTAssertEqual(r.sillPieces, 2)                  // 32 pi de lisse d'assise
+        XCTAssertEqual(r.framing.plateLinearFt, 96, accuracy: 1e-6)
+        XCTAssertEqual(r.extNetFt2, 256 - 20, accuracy: 1e-6)   // 32 × 8 − 3 × 6,67
+        XCTAssertEqual(r.sheathingSheets, 9)             // 236 × 1,1 / 32 = 8,1 → 9
+        XCTAssertEqual(r.gypsumSheets, 9)                // une face
+        XCTAssertEqual(r.vaporRolls, 1)
+        XCTAssertEqual(r.headers.first?.size, "2-2x6")
+        XCTAssertEqual(r.headers.first?.stockFt, 8)       // 39 po → 8 pi
+    }
+
+    func testLinteauxSelonPorteeEtCharge() {
+        XCTAssertEqual(Assembly.headerSize(spanIn: 36, wall: .exterior, load: .roof), "2-2x6")
+        XCTAssertEqual(Assembly.headerSize(spanIn: 72, wall: .exterior, load: .roof), "2-2x10")
+        XCTAssertEqual(Assembly.headerSize(spanIn: 72, wall: .exterior, load: .roofOne), "2-2x12")
+        XCTAssertEqual(Assembly.headerSize(spanIn: 120, wall: .exterior, load: .roof), "LVL ou poutre (ingénieur)")
+        XCTAssertEqual(Assembly.headerSize(spanIn: 36, wall: .partition, load: .roofTwo), "2x4 à plat (non porteur)")
+    }
+
+    func testCloisonDeuxFacesDeGypse() {
+        let r = Assembly.compute(AssemblyInput(walls: [WallSpec(length: 10 * U.ft, type: .partition)], tJunctions: 2))
+        XCTAssertEqual(r.framing.tStuds, 4)
+        XCTAssertEqual(r.sheathingSheets, 0)             // pas de revêtement extérieur sur une cloison
+        XCTAssertEqual(r.gypsumSheets, 6)                // 2 × 80 pi² × 1,1 / 32 = 5,5 → 6
+        XCTAssertEqual(r.anchorBolts, 0)
+    }
 }

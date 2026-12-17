@@ -313,8 +313,8 @@ struct ProjectHub: View {
                         Button { manual = true } label: { Label("Saisie manuelle (sans caméra)", systemImage: "keyboard") }
                     }
                     NavigationLink {
-                        FramingView(title: p.name, walls: [], closed: false, wallHeight: nil, openings: [])
-                    } label: { Label("Ossature de bois (murs tapés à la main)", systemImage: "hammer") }
+                        FramingView(title: p.name, walls: [], closed: false, wallHeight: nil, openings: [], client: c, project: p)
+                    } label: { Label("Ossature et matériaux (murs tapés à la main)", systemImage: "hammer") }
                 } header: {
                     HStack {
                         Text("Mesures")

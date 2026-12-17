@@ -774,7 +774,7 @@ struct PlanScreen: View {
                         }
                     }
                     if (m.outline?.count ?? 0) >= 2 && !m.isCircle && m.kind != "scan" && m.kind != "hauteur" {
-                        NavigationLink { FramingView(measure: m) } label: { Label("Bois", systemImage: "hammer") }
+                        NavigationLink { FramingView(measure: m, client: r.client, project: r.project) } label: { Label("Bois", systemImage: "hammer") }
                     }
                     if m.canSquare {
                         Button { confirmSquare = true } label: { Label("Équerrer", systemImage: "square.on.square.dashed") }
