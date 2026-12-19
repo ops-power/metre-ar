@@ -38,7 +38,8 @@ struct MeasureView: View {
             .ignoresSafeArea()
             .allowsHitTesting(false)
 
-            Reticle(active: model.hasTarget, live: model.liveText)
+            Reticle(active: model.hasTarget, live: model.liveText, progress: model.sampling,
+                    color: QualityGauge.color(model.quality.score))
                 .ignoresSafeArea()
                 .allowsHitTesting(false)
 
@@ -89,6 +90,7 @@ struct MeasureView: View {
                 .padding(.horizontal, 12).padding(.vertical, 6)
                 .background(.black.opacity(0.7), in: Capsule())
                 .foregroundStyle(model.status.isEmpty ? .white : jaune)
+            QualityGauge(quality: model.quality, sectors: model.mode == .scan && model.basePoints.count >= 3 ? model.scanSectors.count : nil)
         }
     }
 
@@ -167,14 +169,63 @@ struct MeasureView: View {
     }
 }
 
+/// Jauge de qualité de la prise de données : 0 à 100 %, couleur et conseil.
+struct QualityGauge: View {
+    let quality: QualityResult
+    var sectors: Int?          // scan de tas : côtés vus sur 12
+
+    static func color(_ s: Int) -> Color { s >= 80 ? .green : (s >= 55 ? .orange : .red) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text("Qualité \(quality.score) % · \(quality.level)").font(.caption.weight(.bold))
+                Spacer()
+                Text("± \(Fmt.S(quality.sigma))").font(.caption.monospacedDigit())
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(.white.opacity(0.25))
+                    Capsule().fill(Self.color(quality.score)).frame(width: g.size.width * CGFloat(quality.score) / 100)
+                }
+            }
+            .frame(height: 8)
+            .animation(.easeOut(duration: 0.25), value: quality.score)
+            Text(quality.hint).font(.caption2)
+            if let sectors {
+                HStack(spacing: 3) {
+                    Text("Tour du tas").font(.caption2.weight(.semibold))
+                    ForEach(0..<12, id: \.self) { i in
+                        RoundedRectangle(cornerRadius: 2).fill(i < sectors ? Color.green : Color.white.opacity(0.3)).frame(width: 12, height: 6)
+                    }
+                    Text("\(sectors)/12").font(.caption2.monospacedDigit())
+                }
+            }
+        }
+        .foregroundStyle(.white)
+        .padding(10)
+        .background(.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+        .frame(maxWidth: 360)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 struct Reticle: View {
     let active: Bool
     let live: String?
+    var progress: Double? = nil
+    var color: Color = jaune
 
     var body: some View {
         ZStack {
-            Circle().stroke(active ? jaune : .white.opacity(0.5), lineWidth: 3).frame(width: 36, height: 36)
-            Circle().fill(active ? jaune : .white.opacity(0.5)).frame(width: 6, height: 6)
+            Circle().stroke(active ? color : .white.opacity(0.5), lineWidth: 3).frame(width: 36, height: 36)
+            Circle().fill(active ? color : .white.opacity(0.5)).frame(width: 6, height: 6)
+            if let progress {
+                Circle().trim(from: 0, to: progress).stroke(Color.white, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                    .frame(width: 48, height: 48).rotationEffect(.degrees(-90))
+                Text("Stabilisation…").font(.caption2.weight(.semibold)).padding(4)
+                    .background(.black.opacity(0.6), in: Capsule()).foregroundStyle(.white).offset(y: 42)
+            }
             if let live, active {
                 Text(live)
                     .font(.headline).monospacedDigit()
@@ -214,6 +265,25 @@ struct ResultsView: View {
                         }
                     }
                 } else {
+                if let q = model.measureQuality {
+                    Section {
+                        LabeledContent("Indice de confiance") {
+                            Text("\(q) %").fontWeight(.bold).foregroundStyle(QualityGauge.color(q))
+                        }
+                        if let s = model.measureSigma {
+                            LabeledContent("Précision par point", value: "± \(Fmt.S(s, model.units))")
+                            if model.mode == .contour || model.mode == .depth, model.contour.count >= 3 {
+                                LabeledContent("Aire", value: "± \(Fmt.A(Quality.areaSigma(model.planContour.points, sigma: s), model.units))")
+                            }
+                        }
+                        if q < 55 {
+                            Text("Fiabilité faible : reprenez les points en orange ou en rouge, plus près et immobile.")
+                                .font(.caption).foregroundStyle(.red)
+                        }
+                    } header: { Text("Fiabilité") } footer: {
+                        Text("Selon la distance, la stabilité, l'éclairage et la confiance du LiDAR à chaque point. Estimation prudente : vérifiez une cote au ruban au début.")
+                    }
+                }
                 Section(model.mode == .scan ? "Base du tas" : "Mesures") {
                     row("Points", "\(model.mode == .scan ? model.basePoints.count : model.contour.count)")
                     row("Périmètre", Fmt.S(model.perimeter, model.units))
@@ -399,6 +469,8 @@ struct ResultsView: View {
         let pts = model.mode == .scan ? model.basePoints : model.contour
         let origin = pts.first ?? .zero
         item.kind = model.mode == .scan ? "scan" : "contour"
+        item.quality = model.measureQuality
+        item.sigma = model.measureSigma
         if model.mode == .scan {
             item.outline = pts.map { PlanPoint(x: Double($0.x - origin.x), z: Double($0.z - origin.z)) }
             item.maxHeight = model.scan?.maxHeight

@@ -255,7 +255,7 @@ struct MeasureRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(m.name).font(.headline)
                 Text([m.material.isEmpty ? nil : m.material, m.date.formatted(date: .abbreviated, time: .shortened),
-                      m.author.map { "par \($0)" }]
+                      m.author.map { "par \($0)" }, m.quality.map { "confiance \($0) %" }]
                         .compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
                 if m.kind == "hauteur" {

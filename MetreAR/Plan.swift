@@ -240,7 +240,10 @@ struct MeasurePlanPage: View {
                     }
                 }
             }
-            Text("Mesures prises avec Métré AR (ARKit/LiDAR). Précision de l'ordre de ½ à 1 po : vérifier les cotes critiques au ruban.")
+            Text("Mesures prises avec Métré AR (ARKit/LiDAR)."
+                 + (measure.quality.map { " Indice de confiance : \($0) %." } ?? "")
+                 + (measure.sigma.map { " Précision estimée : ± \(Fmt.S($0, options.units.pref)) par point." } ?? " Précision de l'ordre de ½ à 1 po.")
+                 + " Vérifier les cotes critiques au ruban.")
                 .font(.system(size: 7)).foregroundStyle(.gray)
         }
     }

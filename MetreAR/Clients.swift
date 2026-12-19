@@ -52,6 +52,8 @@ struct SavedMeasure: Identifiable, Codable {
     var roomFile: String?      // modèle USDZ de RoomPlan (Documents/)
     var walls: [WallSeg]?      // murs réels du scan de pièce
     var author: String?        // qui a pris la mesure
+    var quality: Int?          // indice de confiance (0 à 100) au moment de la prise
+    var sigma: Double?         // précision estimée d'un point (m)
 }
 
 /// Plan importé (PDF ou image) rangé dans un projet.

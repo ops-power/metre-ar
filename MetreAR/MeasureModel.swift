@@ -94,6 +94,34 @@ final class MeasureModel: ObservableObject {
     var area: Double { mode == .scan ? Calc.area(basePoints) : Geo2.area(planContour.points) }
     var perimeter: Double { mode == .scan ? Calc.perimeter(basePoints) : Geo2.perimeter(planContour.points) }
     var refY: Float? { Calc.meanHeight(contour) }
+    /// Hauteur du terrain de référence (plan ajusté au contour) à la verticale d'un point.
+    func ref(at p: SIMD3<Float>) -> Float? { Calc.referenceY(contour, x: p.x, z: p.z) }
+
+    // MARK: Qualité de la prise de données
+    @Published private(set) var quality = QualityResult(score: 0, hint: "Visez une surface", sigma: 0.05)
+    @Published private(set) var sampling: Double?          // progression de la moyenne des lectures (0 à 1)
+    @Published private(set) var scanSectors = Set<Int>()   // côtés du tas déjà vus (12 secteurs de 30°)
+    private(set) var pointQuality: [Int] = []
+    private(set) var pointSigma: [Double] = []
+    private var recent: [SIMD3<Float>] = []
+    private var samples: [SIMD3<Float>] = []
+    private var lastCam: (pos: SIMD3<Float>, t: TimeInterval)?
+    private var speed: Double = 0
+    var lidar: Bool { ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) }
+
+    /// Indice de confiance de la mesure : le plus faible des points posés (et, pour un tas, la couverture).
+    var measureQuality: Int? {
+        guard var q = pointQuality.min() else { return nil }
+        if mode == .scan {
+            q = min(q, scanSectors.count * 100 / 12)
+            if let s = scan { q = min(q, Int(s.coverage * 100)) }
+        }
+        return q
+    }
+    /// Précision estimée d'un point (moyenne quadratique des points posés).
+    var measureSigma: Double? {
+        pointSigma.isEmpty ? nil : sqrt(pointSigma.map { $0 * $0 }.reduce(0, +) / Double(pointSigma.count))
+    }
 
     /// Hauteur verticale de chaque paire de points (1-2, 3-4…).
     var heightReadings: [Double] {
@@ -189,9 +217,18 @@ final class MeasureModel: ObservableObject {
         }
     }
 
+    /// Lance la moyenne de 10 lectures (environ 0,4 s) ; le point est posé à leur médiane.
     func addPoint() {
-        guard let p = target else { return }
+        guard target != nil, sampling == nil else { return }
         if mode == .depth && contour.isEmpty { return }
+        samples = []
+        sampling = 0
+    }
+
+    private func commit(_ p: SIMD3<Float>) {
+        sampling = nil
+        pointQuality.append(quality.score)
+        pointSigma.append(quality.sigma)
         switch mode {
         case .contour: contour.append(p)
         case .depth: depthPoints.append(p)
@@ -203,6 +240,7 @@ final class MeasureModel: ObservableObject {
     }
 
     func undo() {
+        _ = pointQuality.popLast(); _ = pointSigma.popLast()
         switch mode {
         case .contour: _ = contour.popLast()
         case .depth: _ = depthPoints.popLast()
@@ -218,6 +256,7 @@ final class MeasureModel: ObservableObject {
         basePoints = []
         heightPoints = []
         scan = nil
+        pointQuality = []; pointSigma = []; scanSectors = []
         rebuild()
     }
 
@@ -297,9 +336,70 @@ final class MeasureModel: ObservableObject {
         let has = target != nil
         if has != hasTarget { hasTarget = has }
 
-        guard frame % 6 == 0 else { return } // cotes à l'écran : 10 fois par seconde
+        // Lectures récentes (pour le tremblement) ; on repart à zéro si la visée change de place
+        if let t = target {
+            if let l = recent.last, simd_distance(l, t) > 0.15 { recent = [] }
+            recent.append(t)
+            if recent.count > 12 { recent.removeFirst() }
+            if sampling != nil {
+                samples.append(t)
+                sampling = Double(samples.count) / 10
+                if samples.count >= 10, let m = Calc.median(samples) { commit(m) }
+            }
+        } else if sampling != nil {
+            sampling = nil   // visée perdue pendant la moyenne : on annule
+        }
+        // Vitesse de l'iPhone
+        let cm = v.cameraTransform.matrix
+        let camPos = SIMD3(cm.columns.3.x, cm.columns.3.y, cm.columns.3.z)
+        if let f = v.session.currentFrame {
+            if let l = lastCam, f.timestamp > l.t { speed = Double(simd_distance(camPos, l.pos)) / (f.timestamp - l.t) }
+            lastCam = (camPos, f.timestamp)
+        }
+        // Côtés du tas déjà vus
+        if mode == .scan, basePoints.count >= 3 {
+            let cxz = basePoints.reduce(SIMD3<Float>.zero, +) / Float(basePoints.count)
+            let dx = camPos.x - cxz.x, dz = camPos.z - cxz.z
+            let dist = hypot(dx, dz)
+            if dist > 0.4 && dist < 6 {
+                let sector = Int(((atan2(dz, dx) + .pi) / (2 * .pi) * 12).rounded(.down)) % 12
+                if !scanSectors.contains(sector) { scanSectors.insert(sector) }
+            }
+        }
+
+        guard frame % 6 == 0 else { return } // cotes à l'écran et jauge : 10 fois par seconde
         updateLabels(v)
+        updateQuality(v, camPos: camPos)
         if frame % 30 == 0 { updateStatus(v) }
+    }
+
+    private func updateQuality(_ v: ARView, camPos: SIMD3<Float>) {
+        guard let f = v.session.currentFrame else { return }
+        var q = QualityInput()
+        switch f.camera.trackingState {
+        case .normal: q.tracking = 0
+        case .limited: q.tracking = 1
+        case .notAvailable: q.tracking = 2
+        }
+        q.hasTarget = target != nil
+        q.distance = target.map { Double(simd_distance($0, camPos)) }
+        q.jitterMM = recent.count >= 5 ? Calc.jitter(recent) * 1000 : 0
+        q.speed = speed
+        q.lux = f.lightEstimate.map { Double($0.ambientIntensity) }
+        q.lidar = lidar
+        q.confidence = centerConfidence(f)
+        let r = Quality.evaluate(q)
+        if r != quality { quality = r }
+    }
+
+    /// Confiance du LiDAR au centre de l'image : 0 faible, 1 moyenne, 2 élevée.
+    private func centerConfidence(_ f: ARFrame) -> Int? {
+        guard let map = f.sceneDepth?.confidenceMap else { return nil }
+        CVPixelBufferLockBaseAddress(map, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(map, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(map) else { return nil }
+        let w = CVPixelBufferGetWidth(map), h = CVPixelBufferGetHeight(map), row = CVPixelBufferGetBytesPerRow(map)
+        return Int(base.load(fromByteOffset: (h / 2) * row + w / 2, as: UInt8.self))
     }
 
     private func updateStatus(_ v: ARView) {
@@ -357,8 +457,8 @@ final class MeasureModel: ObservableObject {
             let a = heightPoints[i], b = heightPoints[i + 1]
             add("h\(i)", (a + b) / 2, "H " + Fmt.S(Double(abs(b.y - a.y)), units), .green)
         }
-        if let r = refY {
-            for (i, p) in depthPoints.enumerated() {
+        for (i, p) in depthPoints.enumerated() {
+            if let r = ref(at: p) {
                 let top = SIMD3(p.x, r, p.z)
                 add("d\(i)", (p + top) / 2, Fmt.S(Double(abs(r - p.y)), units), .cyan)
             }
@@ -373,7 +473,7 @@ final class MeasureModel: ObservableObject {
                 live = Fmt.S(Calc.distance(last, t), units)
             } else if mode == .contour, let last = contour.last {
                 live = Fmt.S(Calc.distance(last, t), units)
-            } else if mode == .depth, let r = refY {
+            } else if mode == .depth, let r = ref(at: t) {
                 live = "Prof. " + Fmt.S(Double(abs(r - t.y)), units)
             }
         }
@@ -402,11 +502,9 @@ final class MeasureModel: ObservableObject {
             for i in 0..<(basePoints.count - 1) { root.addChild(line(basePoints[i], basePoints[i + 1], o)) }
         }
         if basePoints.count >= 3, let last = basePoints.last { root.addChild(line(last, basePoints[0], o.withAlphaComponent(0.6))) }
-        if let r = refY {
-            for p in depthPoints {
-                root.addChild(sphere(p, .systemCyan))
-                root.addChild(line(p, SIMD3(p.x, r, p.z), .systemCyan))
-            }
+        for p in depthPoints {
+            root.addChild(sphere(p, .systemCyan))
+            if let r = ref(at: p) { root.addChild(line(p, SIMD3(p.x, r, p.z), .systemCyan)) }
         }
     }
 
@@ -443,6 +541,9 @@ struct ARViewContainer: UIViewRepresentable {
             cfg.planeDetection = [.horizontal]
         case .height:
             cfg.planeDetection = [.horizontal, .vertical]
+        }
+        if ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) {
+            cfg.frameSemantics.insert(.sceneDepth)   // confiance du LiDAR pour la jauge
         }
         v.session.run(cfg)
 

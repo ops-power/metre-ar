@@ -44,11 +44,12 @@ final class CalculsTests: XCTestCase {
     }
 
     func testProfondeurMoyenne() {
-        let top: [SIMD3<Float>] = [[0, 1.0, 0], [2, 1.2, 0], [2, 1.1, 2]] // niveau moyen 1,1 m
+        // Terrain en pente : y = 1 + 0,1·x − 0,05·z ; au point (1, 1), le terrain est à 1,05 m
+        let top: [SIMD3<Float>] = [[0, 1.0, 0], [2, 1.2, 0], [2, 1.1, 2]]
         let fonds: [SIMD3<Float>] = [[1, 0.1, 1], [1, 0.3, 1]]
         let d = Calc.depths(contour: top, bottoms: fonds)
-        XCTAssertEqual(d[0], 1.0, accuracy: 1e-4)
-        XCTAssertEqual(d[1], 0.8, accuracy: 1e-4)
+        XCTAssertEqual(d[0], 0.95, accuracy: 1e-4)
+        XCTAssertEqual(d[1], 0.75, accuracy: 1e-4)
         XCTAssertTrue(Calc.depths(contour: [], bottoms: fonds).isEmpty)
     }
 
@@ -316,5 +317,33 @@ final class CalculsTests: XCTestCase {
         XCTAssertNil(HeaderTable.pick(spanM: 2, species: .spf, snowKPa: 2.0, supportedM: 5.5))   // longueur supportée hors tableau
         XCTAssertEqual(HeaderTable.supportedFactor(3.6), 1.10)
         XCTAssertEqual(HeaderTable.supportedFactor(2.4), 1.25)
+    }
+
+    // MARK: Qualité de la prise de données
+
+    func testJaugeDeQualite() {
+        let ideal = Quality.evaluate(QualityInput(distance: 0.8, jitterMM: 1, speed: 0.05, lux: 1000, confidence: 2, lidar: true))
+        XCTAssertGreaterThanOrEqual(ideal.score, 95)
+        XCTAssertEqual(ideal.level, "Optimale")
+        let loin = Quality.evaluate(QualityInput(distance: 3.5, lidar: true))
+        XCTAssertLessThan(loin.score, 80)
+        XCTAssertTrue(loin.hint.hasPrefix("Approchez-vous"))
+        let tremble = Quality.evaluate(QualityInput(distance: 1, jitterMM: 10, lidar: true))
+        XCTAssertEqual(tremble.hint, "Tenez l'iPhone immobile")
+        XCTAssertEqual(Quality.evaluate(QualityInput(hasTarget: false)).score, 0)
+        XCTAssertGreaterThan(loin.sigma, ideal.sigma)
+    }
+
+    func testMedianeEtTremblement() {
+        let p: [SIMD3<Float>] = [[1, 0, 0], [1.002, 0, 0], [0.998, 0, 0], [1.5, 0, 0], [1.001, 0, 0]]  // une lecture aberrante
+        XCTAssertEqual(Double(Calc.median(p)!.x), 1.001, accuracy: 1e-6)
+        XCTAssertGreaterThan(Calc.jitter(p), 0.1)
+        XCTAssertEqual(Calc.jitter([[0, 0, 0], [0, 0, 0]]), 0)
+    }
+
+    func testIncertitudeDeLAire() {
+        // Rectangle 4 × 3 m, coins à ± 1 cm : σA ≈ √2 × 0,01 × 5 = 0,071 m²
+        let r: [SIMD2<Double>] = [[0, 0], [4, 0], [4, 3], [0, 3]]
+        XCTAssertEqual(Quality.areaSigma(r, sigma: 0.01), 0.0707, accuracy: 1e-3)
     }
 }

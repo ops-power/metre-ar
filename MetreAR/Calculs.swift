@@ -29,9 +29,33 @@ enum Calc {
     }
 
     /// Profondeur de chaque point de fond, à la verticale sous le niveau moyen du contour.
+    /// Profondeur de chaque point de fond, à la verticale sous le plan du terrain ajusté aux points du contour
+    /// (juste aussi sur un terrain en pente) ; hauteur moyenne si moins de 3 points.
     static func depths(contour: [SIMD3<Float>], bottoms: [SIMD3<Float>]) -> [Double] {
-        guard let r = meanHeight(contour) else { return [] }
-        return bottoms.map { Double(abs(r - $0.y)) }
+        guard !contour.isEmpty else { return [] }
+        return bottoms.map { b in Double(abs((referenceY(contour, x: b.x, z: b.z) ?? b.y) - b.y)) }
+    }
+
+    /// Hauteur du terrain de référence à la verticale de (x, z).
+    static func referenceY(_ contour: [SIMD3<Float>], x: Float, z: Float) -> Float? {
+        guard !contour.isEmpty else { return nil }
+        guard contour.count >= 3 else { return meanHeight(contour) }
+        let g = groundPlane(contour)
+        return Float(g.a * Double(x) + g.b * Double(z) + g.c)
+    }
+
+    /// Médiane, axe par axe, d'une série de lectures (élimine les valeurs aberrantes).
+    static func median(_ p: [SIMD3<Float>]) -> SIMD3<Float>? {
+        guard !p.isEmpty else { return nil }
+        func m(_ v: [Float]) -> Float { let s = v.sorted(); return s.count % 2 == 1 ? s[s.count / 2] : (s[s.count / 2 - 1] + s[s.count / 2]) / 2 }
+        return SIMD3(m(p.map(\.x)), m(p.map(\.y)), m(p.map(\.z)))
+    }
+
+    /// Tremblement : écart quadratique moyen des lectures autour de leur moyenne (m).
+    static func jitter(_ p: [SIMD3<Float>]) -> Double {
+        guard p.count >= 2 else { return 0 }
+        let c = p.reduce(SIMD3<Float>.zero, +) / Float(p.count)
+        return sqrt(p.reduce(0) { $0 + Double(simd_distance_squared($1, c)) } / Double(p.count))
     }
 
     /// Hauteur moyenne des points du contour : sert de niveau de référence pour la profondeur.
@@ -839,5 +863,61 @@ enum HeaderTable {
             if maxS >= spanM - 1e-9 { return Pick(plies: r.plies, depth: r.depth, maxSpan: maxS) }
         }
         return nil
+    }
+}
+
+
+// MARK: - Qualité de la prise de données (jauge)
+
+struct QualityInput {
+    var tracking = 0              // 0 normal, 1 limité, 2 indisponible
+    var distance: Double?         // m entre la caméra et le point visé
+    var jitterMM: Double = 0      // tremblement des dernières lectures
+    var speed: Double = 0         // m/s de déplacement de l'iPhone
+    var lux: Double?              // éclairage estimé (environ 1000 = normal)
+    var confidence: Int?          // LiDAR : 0 faible, 1 moyenne, 2 élevée
+    var lidar = false
+    var hasTarget = true
+}
+
+struct QualityResult: Equatable {
+    var score: Int               // 0 à 100
+    var hint: String             // conseil le plus utile
+    var sigma: Double            // précision estimée d'un point (m, 1 écart type)
+    var level: String { score >= 80 ? "Optimale" : (score >= 55 ? "Acceptable" : "À améliorer") }
+}
+
+enum Quality {
+    /// Précision typique d'un point : quelques mm + une part proportionnelle à la distance, plus le tremblement.
+    /// Ordres de grandeur prudents, à confirmer par vos tests au ruban.
+    static func sigma(distance d: Double, jitterMM: Double, lidar: Bool) -> Double {
+        (lidar ? 0.004 + 0.006 * d : 0.006 + 0.012 * d) + jitterMM / 1000
+    }
+
+    static func evaluate(_ q: QualityInput) -> QualityResult {
+        var score = 100.0
+        var penalties: [(Double, String)] = []
+        func pen(_ v: Double, _ hint: String) { if v > 0 { score -= v; penalties.append((v, hint)) } }
+        if !q.hasTarget { return QualityResult(score: 0, hint: "Visez une surface (sol, mur, tas)", sigma: 0.05) }
+        if q.tracking == 2 { return QualityResult(score: 0, hint: "Suivi indisponible : bougez lentement", sigma: 0.05) }
+        if q.tracking == 1 { pen(45, "Suivi limité : bougez lentement, éclairez la scène") }
+        let d = q.distance ?? 1
+        if d > 1.5 { pen(min(50, (d - 1.5) * 22), "Approchez-vous : \(Fmt.ftIn(d))") }
+        if q.jitterMM > 3 { pen(min(30, (q.jitterMM - 3) * 4), "Tenez l'iPhone immobile") }
+        if q.speed > 0.35 { pen(min(25, (q.speed - 0.35) * 50), "Bougez plus lentement") }
+        if let l = q.lux, l < 350 { pen(min(20, (350 - l) / 15), "Plus de lumière") }
+        if let c = q.confidence { pen(c == 0 ? 25 : (c == 1 ? 8 : 0), "Le LiDAR voit mal ce point : changez d'angle") }
+        if !q.lidar { pen(8, "Sans LiDAR : restez près des points") }
+        let s = max(0, min(100, Int(score.rounded())))
+        let hint = s >= 80 ? "Conditions optimales" : (penalties.max { $0.0 < $1.0 }?.1 ?? "")
+        return QualityResult(score: s, hint: hint, sigma: sigma(distance: d, jitterMM: q.jitterMM, lidar: q.lidar))
+    }
+
+    /// Incertitude approximative d'une aire mesurée par des coins d'incertitude sigma :
+    /// propagation sur la boîte englobante (σA ≈ √2·σ·√(L² + W²)).
+    static func areaSigma(_ p: [SIMD2<Double>], sigma: Double) -> Double {
+        guard p.count >= 3, let x0 = p.map(\.x).min(), let x1 = p.map(\.x).max(),
+              let y0 = p.map(\.y).min(), let y1 = p.map(\.y).max() else { return 0 }
+        return sqrt(2) * sigma * hypot(x1 - x0, y1 - y0)
     }
 }
