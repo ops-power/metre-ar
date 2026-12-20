@@ -57,45 +57,74 @@ struct MeasureView: View {
         }
     }
 
+    /// Une seule consigne à la fois : problème de suivi, sinon conseil de qualité, sinon étape suivante.
+    private var guide: (text: String, warn: Bool) {
+        if !model.status.isEmpty { return (model.status, true) }
+        if model.hasTarget && model.quality.score < 80 { return (model.quality.hint, true) }
+        return (model.instruction, false)
+    }
+
+    /// Valeur principale affichée en bas : volume, sinon aire, sinon dernière longueur.
+    private var mainValue: (label: String, value: String)? {
+        if model.mode == .height {
+            return model.heightReadings.last.map { ("Hauteur", Fmt.S($0, model.units)) }
+        }
+        if let v = model.volume { return ("Volume", Fmt.V(v, model.units)) }
+        if model.area > 0 { return ("Aire", Fmt.area(model.area, imperial: model.imperial)) }
+        if model.perimeter > 0 { return ("Longueur", Fmt.S(model.perimeter, model.units)) }
+        return nil
+    }
+
     private var topBar: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                Button { dismiss() } label: {
-                    Image(systemName: "xmark")
-                        .font(.headline)
-                        .frame(width: 40, height: 40)
+        VStack(spacing: 10) {
+            HStack(spacing: 8) {
+                roundButton("xmark", "Fermer la mesure") { dismiss() }
+                Spacer(minLength: 4)
+                if let onSwitch {
+                    ModeStrip(current: CaptureKind(task: model.task), onSwitch: onSwitch)
+                }
+                Spacer(minLength: 4)
+                Menu {
+                    Picker("Unités", selection: $model.units) {
+                        ForEach(UnitPref.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    Button(role: .destructive) { model.reset() } label: { Label("Tout effacer", systemImage: "trash") }
+                } label: {
+                    Image(systemName: "ellipsis").font(.headline).frame(width: 40, height: 40)
                         .background(.ultraThinMaterial, in: Circle())
                 }
-                .accessibilityLabel("Fermer la mesure")
-                Spacer()
-                Picker("Unités", selection: $model.units) {
-                    ForEach(UnitPref.allCases) { Text($0.short).tag($0) }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: 130)
-            }
-            if let onSwitch {
-                ModeStrip(current: CaptureKind(task: model.task), onSwitch: onSwitch)
+                .accessibilityLabel("Options")
             }
             if model.task.modes.count > 1 {
                 Picker("Étape", selection: $model.mode) {
-                    ForEach(model.task.modes) { Text($0 == .contour ? "1. Contour" : "2. Profondeur").tag($0) }
+                    ForEach(model.task.modes) { Text($0 == .contour ? "Contour" : "Profondeur").tag($0) }
                 }
                 .pickerStyle(.segmented)
-                .frame(maxWidth: 280)
+                .frame(maxWidth: 240)
             }
-            Text(model.status.isEmpty ? model.instruction : model.status)
-                .font(.footnote.weight(.semibold))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 12).padding(.vertical, 6)
-                .background(.black.opacity(0.7), in: Capsule())
-                .foregroundStyle(model.status.isEmpty ? .white : jaune)
-            QualityGauge(quality: model.quality, sectors: model.mode == .scan && model.basePoints.count >= 3 ? model.scanSectors.count : nil)
+            HStack(spacing: 8) {
+                Circle().fill(model.hasTarget ? QualityGauge.color(model.quality.score) : Color.gray).frame(width: 10, height: 10)
+                if model.hasTarget { Text("\(model.quality.score) %").font(.footnote.weight(.bold)).monospacedDigit() }
+                Text(guide.text).font(.footnote.weight(.semibold)).lineLimit(2)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 8)
+            .background(.black.opacity(0.6), in: Capsule())
+            .foregroundStyle(guide.warn ? jaune : .white)
+            .animation(.easeInOut(duration: 0.2), value: guide.text)
+            if model.mode == .scan && model.basePoints.count >= 3 {
+                HStack(spacing: 3) {
+                    ForEach(0..<12, id: \.self) { i in
+                        Capsule().fill(i < model.scanSectors.count ? Color.green : Color.white.opacity(0.3)).frame(width: 14, height: 5)
+                    }
+                }
+                .padding(6).background(.black.opacity(0.5), in: Capsule())
+                .accessibilityLabel("Tour du tas : \(model.scanSectors.count) sur 12")
+            }
         }
     }
 
     private var bottomBar: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 14) {
             if model.mode == .scan && model.basePoints.count >= 3 {
                 Button { model.computeScan() } label: {
                     Label(model.computing ? "Calcul…" : (model.scan == nil ? "Calculer le volume" : "Recalculer"),
@@ -107,46 +136,51 @@ struct MeasureView: View {
                 }
                 .disabled(model.computing || !model.hasLiDAR)
             }
-            Button { showResults = true } label: {
-                HStack(spacing: 0) {
-                    if model.mode == .height {
-                        stat("Hauteurs", "\(model.heightReadings.count)")
-                        stat("Dernière", model.heightReadings.last.map { Fmt.S($0, model.units) } ?? "–")
-                        stat("Max", model.heightReadings.max().map { Fmt.S($0, model.units) } ?? "–")
-                    } else {
-                    stat("Aire", model.area > 0 ? Fmt.area(model.area, imperial: model.imperial) : "–")
-                    stat("Périmètre", model.perimeter > 0 ? Fmt.S(model.perimeter, model.units) : "–")
-                    stat(model.mode == .scan ? "H. moy." : "Prof.", model.depth.map { Fmt.S($0, model.units) } ?? "–")
-                    stat("Volume", model.volume.map { Fmt.V($0, model.units) } ?? "–")
+            if let mv = mainValue {
+                Button { showResults = true } label: {
+                    VStack(spacing: 0) {
+                        Text(mv.label).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                        Text(mv.value).font(.system(.title2, design: .rounded).weight(.bold)).monospacedDigit()
                     }
+                    .padding(.horizontal, 22).padding(.vertical, 8)
+                    .background(.ultraThinMaterial, in: Capsule())
                 }
-                .padding(.vertical, 10)
-                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 14))
+                .buttonStyle(.plain)
+                .transition(.opacity)
             }
-            .buttonStyle(.plain)
-
             HStack {
-                circleButton("arrow.uturn.backward", "Annuler le dernier point") { model.undo() }
-                circleButton("trash", "Tout effacer") { model.reset() }
+                roundButton("arrow.uturn.backward", "Annuler le dernier point", size: 54) { model.undo() }
                 Spacer()
                 Button { model.addPoint() } label: {
                     Image(systemName: "plus")
                         .font(.system(size: 34, weight: .bold))
-                        .frame(width: 78, height: 78)
+                        .frame(width: 80, height: 80)
                         .background(model.hasTarget ? jaune : .gray, in: Circle())
+                        .overlay(Circle().stroke(model.hasTarget ? QualityGauge.color(model.quality.score) : .clear, lineWidth: 5).padding(-6))
                         .foregroundStyle(.black)
                 }
-                .disabled(!model.hasTarget)
+                .disabled(!model.hasTarget || model.sampling != nil)
                 .accessibilityLabel("Poser un point")
                 Spacer()
                 Button { showResults = true } label: {
-                    Label("Terminer", systemImage: "checkmark")
-                        .font(.headline)
-                        .padding(.horizontal, 14).frame(height: 50)
-                        .background(.ultraThinMaterial, in: Capsule())
+                    Image(systemName: "checkmark")
+                        .font(.title3.weight(.bold))
+                        .frame(width: 54, height: 54)
+                        .background(model.canSave ? AnyShapeStyle(jaune) : AnyShapeStyle(.ultraThinMaterial), in: Circle())
+                        .foregroundStyle(model.canSave ? .black : .primary)
                 }
+                .accessibilityLabel("Terminer")
             }
         }
+    }
+
+    private func roundButton(_ icon: String, _ label: String, size: CGFloat = 40, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: icon).font(size > 44 ? .title3.weight(.semibold) : .headline)
+                .frame(width: size, height: size)
+                .background(.ultraThinMaterial, in: Circle())
+        }
+        .accessibilityLabel(label)
     }
 
     private func stat(_ t: String, _ v: String) -> some View {
@@ -265,23 +299,34 @@ struct ResultsView: View {
                         }
                     }
                 } else {
-                if let q = model.measureQuality {
-                    Section {
-                        LabeledContent("Indice de confiance") {
-                            Text("\(q) %").fontWeight(.bold).foregroundStyle(QualityGauge.color(q))
-                        }
-                        if let s = model.measureSigma {
-                            LabeledContent("Précision par point", value: "± \(Fmt.S(s, model.units))")
-                            if model.mode == .contour || model.mode == .depth, model.contour.count >= 3 {
-                                LabeledContent("Aire", value: "± \(Fmt.A(Quality.areaSigma(model.planContour.points, sigma: s), model.units))")
+                // Résultat principal en gros ; la fiabilité se déplie au besoin
+                Section {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack(alignment: .firstTextBaseline) {
+                            Text(headline.value).font(.system(size: 34, weight: .bold, design: .rounded)).monospacedDigit()
+                            Spacer()
+                            if let q = model.measureQuality {
+                                Text("\(q) %").font(.subheadline.weight(.bold))
+                                    .padding(.horizontal, 10).padding(.vertical, 4)
+                                    .background(QualityGauge.color(q).opacity(0.18), in: Capsule())
+                                    .foregroundStyle(QualityGauge.color(q))
                             }
                         }
-                        if q < 55 {
-                            Text("Fiabilité faible : reprenez les points en orange ou en rouge, plus près et immobile.")
-                                .font(.caption).foregroundStyle(.red)
+                        Text(headline.label).font(.subheadline).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 4)
+                    if let q = model.measureQuality {
+                        DisclosureGroup("Fiabilité") {
+                            if let s = model.measureSigma {
+                                LabeledContent("Précision par point", value: "± \(Fmt.S(s, model.units))")
+                                if model.mode == .contour || model.mode == .depth, model.contour.count >= 3 {
+                                    LabeledContent("Aire", value: "± \(Fmt.A(Quality.areaSigma(model.planContour.points, sigma: s), model.units))")
+                                }
+                            }
+                            Text(q < 55 ? "Fiabilité faible : reprenez les points plus près et immobile."
+                                 : "Selon la distance, la stabilité, l'éclairage et la confiance du LiDAR à chaque point.")
+                                .font(.caption).foregroundStyle(q < 55 ? .red : .secondary)
                         }
-                    } header: { Text("Fiabilité") } footer: {
-                        Text("Selon la distance, la stabilité, l'éclairage et la confiance du LiDAR à chaque point. Estimation prudente : vérifiez une cote au ruban au début.")
                     }
                 }
                 Section(model.mode == .scan ? "Base du tas" : "Mesures") {
@@ -416,6 +461,21 @@ struct ResultsView: View {
 
     private func row(_ k: String, _ v: String) -> some View {
         HStack { Text(k); Spacer(); Text(v).monospacedDigit().foregroundStyle(.secondary) }
+    }
+
+    /// Ce qui compte le plus pour cette mesure, affiché en gros.
+    private var headline: (value: String, label: String) {
+        let u = model.units
+        if model.mode == .height {
+            let h = model.heightReadings
+            return (h.last.map { Fmt.S($0, u) } ?? "–", h.count > 1 ? "\(h.count) hauteurs · max \(Fmt.S(h.max() ?? 0, u))" : "Hauteur")
+        }
+        if let v = model.volume {
+            let t = model.tonnes.map { " · ≈ \(Fmt.num($0, 1)) t" } ?? ""
+            return (Fmt.V(v, u), "Volume · aire \(Fmt.A(model.area, u))\(t)")
+        }
+        if model.area > 0 { return (Fmt.A(model.area, u), "Aire · périmètre \(Fmt.S(model.perimeter, u))") }
+        return (model.perimeter > 0 ? Fmt.S(model.perimeter, u) : "–", "Longueur")
     }
 
     /// Garde seulement le matériau, les tonnes et le volume dans le bilan du projet.

@@ -51,11 +51,11 @@ struct ModeStrip: View {
         HStack(spacing: 4) {
             ForEach(CaptureKind.available) { k in
                 Button { if k != current { onSwitch(k) } } label: {
-                    VStack(spacing: 2) {
-                        Image(systemName: k.icon).font(.subheadline.weight(.semibold))
-                        Text(k.title).font(.caption2.weight(.semibold))
+                    VStack(spacing: 1) {
+                        Image(systemName: k.icon).font(.footnote.weight(.semibold))
+                        Text(k.title).font(.system(size: 10, weight: .semibold))
                     }
-                    .frame(width: 66, height: 46)
+                    .frame(width: 54, height: 40)
                     .background(k == current ? jaune : Color.clear, in: RoundedRectangle(cornerRadius: 10))
                     .foregroundStyle(k == current ? Color.black : Color.white)
                 }
@@ -270,6 +270,7 @@ struct ProjectHub: View {
     @State private var editClient: Client?
     @State private var confirmFinish = false
     @State private var shareURL: URL?
+    @State private var showTools = false
     @AppStorage(UnitPref.key) private var unitsRaw = UnitPref.imperial.rawValue
 
     var body: some View {
@@ -298,40 +299,44 @@ struct ProjectHub: View {
                     if p.measures.isEmpty {
                         Text("Aucune mesure. Touchez « Mesurer ».").foregroundStyle(.secondary)
                     }
-                    ForEach(Array(p.measures.reversed())) { m in
+                    ForEach(Array(p.measures.reversed().prefix(3))) { m in
                         NavigationLink { PlanScreen(store: store, projectID: p.id, measureID: m.id) } label: {
                             MeasureRow(m: m, image: store.image(m.photo))
                         }
                     }
-                    .onDelete { idx in
-                        let rev = Array(p.measures.reversed())
-                        let ids = idx.map { rev[$0].id }
-                        let offsets = IndexSet(ids.compactMap { id in p.measures.firstIndex { $0.id == id } })
-                        store.deleteMeasures(projectID: p.id, at: offsets)
+                    if p.measures.count > 3 {
+                        NavigationLink { AllMeasuresView(store: store, projectID: p.id) } label: {
+                            Text("Toutes les mesures (\(p.measures.count))").foregroundStyle(Color.accentColor)
+                        }
                     }
-                    if !p.isDone {
-                        Button { manual = true } label: { Label("Saisie manuelle (sans caméra)", systemImage: "keyboard") }
-                    }
-                    NavigationLink {
-                        FramingView(title: p.name, walls: [], closed: false, wallHeight: nil, openings: [], client: c, project: p)
-                    } label: { Label("Ossature et matériaux (murs tapés à la main)", systemImage: "hammer") }
                 } header: {
                     HStack {
-                        Text("Mesures")
+                        Text("Dernières mesures")
                         Spacer()
                         if p.totalVolume > 0 { Text("\(Fmt.V(p.totalVolume)) au total").monospacedDigit() }
                     }
                 }
-                Section("Matériel") {
-                    NavigationLink { MaterialLedgerView(store: store, projectID: p.id) } label: {
-                        LabeledContent {
-                            Text("\(Fmt.num(p.loadsTonnes, 1)) t").monospacedDigit().fontWeight(.semibold)
-                        } label: {
-                            Label("Bilan de matériel", systemImage: "scalemass")
+                Section {
+                    DisclosureGroup(isExpanded: $showTools) {
+                        if !p.isDone {
+                            Button { manual = true } label: { Label("Saisie manuelle (sans caméra)", systemImage: "keyboard") }
                         }
-                    }
-                    if p.totalOrder != p.totalVolume {
-                        LabeledContent("À commander (mesures)", value: Fmt.V(p.totalOrder)).monospacedDigit()
+                        NavigationLink {
+                            FramingView(title: p.name, walls: [], closed: false, wallHeight: nil, openings: [], client: c, project: p)
+                        } label: { Label("Ossature et matériaux", systemImage: "hammer") }
+                        NavigationLink { MaterialLedgerView(store: store, projectID: p.id) } label: {
+                            LabeledContent {
+                                if p.loadsTonnes > 0 { Text("\(Fmt.num(p.loadsTonnes, 1)) t").monospacedDigit() }
+                            } label: { Label("Bilan de matériel", systemImage: "scalemass") }
+                        }
+                    } label: {
+                        HStack {
+                            Label("Outils", systemImage: "wrench.and.screwdriver")
+                            Spacer()
+                            if p.loadsTonnes > 0 && !showTools {
+                                Text("\(Fmt.num(p.loadsTonnes, 1)) t").font(.subheadline).foregroundStyle(.secondary).monospacedDigit()
+                            }
+                        }
                     }
                 }
                 Section {
@@ -440,15 +445,18 @@ struct Tile: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 8) {
-                Image(systemName: icon).font(.title.weight(.semibold)).foregroundStyle(color)
+            VStack(alignment: .leading, spacing: 10) {
+                Image(systemName: icon).font(.title3.weight(.semibold)).foregroundStyle(.white)
+                    .frame(width: 42, height: 42)
+                    .background(color.gradient, in: RoundedRectangle(cornerRadius: 12))
                 Spacer(minLength: 0)
                 Text(title).font(.headline).foregroundStyle(.primary)
                 Text(subtitle).font(.caption).foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity, minHeight: 112, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 120, alignment: .leading)
             .padding(14)
-            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 16))
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18))
+            .shadow(color: .black.opacity(0.06), radius: 6, y: 2)
         }
         .buttonStyle(.plain)
     }
@@ -503,4 +511,29 @@ struct ShareSheet: UIViewControllerRepresentable {
         UIActivityViewController(activityItems: items, applicationActivities: nil)
     }
     func updateUIViewController(_ uiViewController: UIActivityViewController, context: Context) {}
+}
+
+
+/// Toutes les mesures d'un projet, la plus récente en premier.
+struct AllMeasuresView: View {
+    @ObservedObject var store: ClientStore
+    let projectID: UUID
+
+    var body: some View {
+        let list = Array((store.project(projectID)?.project.measures ?? []).reversed())
+        List {
+            ForEach(list) { m in
+                NavigationLink { PlanScreen(store: store, projectID: projectID, measureID: m.id) } label: {
+                    MeasureRow(m: m, image: store.image(m.photo))
+                }
+            }
+            .onDelete { idx in
+                let all = store.project(projectID)?.project.measures ?? []
+                let ids = idx.map { list[$0].id }
+                store.deleteMeasures(projectID: projectID, at: IndexSet(ids.compactMap { id in all.firstIndex { $0.id == id } }))
+            }
+        }
+        .navigationTitle("Mesures (\(list.count))")
+        .navigationBarTitleDisplayMode(.inline)
+    }
 }
