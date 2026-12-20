@@ -492,6 +492,7 @@ struct FramingResult: Equatable {
     var studs: Int { baseStuds + cornerStuds + openingStuds - removedStuds + tStuds + wasteStuds }
     var studLengthIn = 0.0
     var studLabel = ""
+    var studStockFt = 0              // longueur à acheter (pi) en longueurs pleines, 0 si précoupé
     var cripples = 0
     var plateLinearFt = 0.0
     var platePieces = 0
@@ -501,6 +502,20 @@ struct FramingResult: Equatable {
 }
 
 enum Framing {
+    /// Longueurs de bois vendues (pi).
+    static let stockLengths = [8, 10, 12, 14, 16, 18, 20]
+
+    /// Pièces à acheter pour couvrir une lisse ou une sablière d'un mur : une pièce si le mur fait 16 pi ou moins,
+    /// sinon des 16 pi et une pièce pour le reste.
+    static func plateCuts(lengthFt l: Double) -> [Int] {
+        guard l > 0.01 else { return [] }
+        func fit(_ x: Double) -> Int { [8, 10, 12, 14, 16].first { Double($0) >= x - 1e-6 } ?? 16 }
+        if l <= 16 + 1e-6 { return [fit(l)] }
+        let full = Int(l / 16 + 1e-9)
+        let rest = l - Double(full) * 16
+        return Array(repeating: 16, count: full) + (rest > 0.05 ? [fit(rest)] : [])
+    }
+
     /// Longueurs de montants vendues : précoupés (8, 9, 10 pi de mur) puis longueurs pleines.
     static let studStock: [(inches: Double, label: String)] = [
         (92.625, "92 ⅝″ (précoupé mur 8 pi)"), (104.625, "104 ⅝″ (précoupé mur 9 pi)"),
@@ -511,7 +526,8 @@ enum Framing {
     ///   plates : 3 = 1 lisse + 2 sablières ; plateStockFt : longueur des pièces de lisse.
     static func compute(walls: [Double], wallHeight: Double, spacing: Double = 16, corners: Int,
                         openings: [FramingOpening], waste: WasteRule = .perTenFeet, wastePct: Double = 10,
-                        plates: Int = 3, plateStockFt: Double = 16) -> FramingResult {
+                        plates: Int = 3, plateStockFt: Double = 16,
+                        fullLength: Bool = false, cutMarginIn: Double = 6) -> FramingResult {
         var r = FramingResult()
         // Tolérance : 32 pi en pouces donne 384,000000001 à cause des conversions
         r.baseStuds = walls.filter { $0 > 0.01 }.map { Int(ceil($0 / U.inch / spacing - 1e-6)) + 1 }.reduce(0, +)
@@ -526,9 +542,17 @@ enum Framing {
         }
         r.wallFeet = walls.reduce(0, +) / U.ft
         let needed = wallHeight / U.inch - 1.5 * Double(plates)
-        let stock = studStock.first { $0.inches >= needed - 0.5 } ?? studStock[studStock.count - 1]
-        r.studLengthIn = stock.inches
-        r.studLabel = stock.label
+        if fullLength {
+            // Longueur pleine à acheter : montant + marge de coupe, arrondi à la longueur vendue au-dessus
+            let ft = stockLengths.first { Double($0) * 12 >= needed + cutMarginIn - 1e-6 } ?? stockLengths[stockLengths.count - 1]
+            r.studStockFt = ft
+            r.studLengthIn = Double(ft) * 12
+            r.studLabel = "\(ft) pi"
+        } else {
+            let stock = studStock.first { $0.inches >= needed - 0.5 } ?? studStock[studStock.count - 1]
+            r.studLengthIn = stock.inches
+            r.studLabel = stock.label
+        }
         r.plateLinearFt = r.wallFeet * Double(plates)
         r.platePieces = Int(ceil(r.plateLinearFt / plateStockFt - 1e-9))
         switch waste {
@@ -649,6 +673,8 @@ struct AssemblyInput {
     var species: LumberSpecies = .spf
     var snowKPa: Double = 2.5
     var supportedM: Double = 4.9         // longueur supportée (≈ moitié de la portée des fermes)
+    var fullLengthStuds = true           // montants en longueurs pleines (sinon précoupés)
+    var cutMarginIn: Double = 6          // marge de coupe des montants
 }
 
 struct OrderLine: Hashable {
@@ -682,6 +708,7 @@ struct AssemblyResult {
     var vaporRolls = 0
     var airRolls = 0
     var extNetFt2 = 0.0
+    var plateStock: [Int: Int] = [:]     // longueur (pi) → nombre de pièces pour lisses et sablières
     var lines: [OrderLine] = []
 }
 
@@ -703,17 +730,26 @@ enum Assembly {
     static func compute(_ a: AssemblyInput) -> AssemblyResult {
         let lengths = a.walls.map(\.length)
         var f = Framing.compute(walls: lengths, wallHeight: a.heightIn * U.inch, spacing: a.spacing, corners: a.corners,
-                                openings: a.openings, waste: a.waste, wastePct: a.wastePct)
+                                openings: a.openings, waste: a.waste, wastePct: a.wastePct,
+                                fullLength: a.fullLengthStuds, cutMarginIn: a.cutMarginIn)
         f.tStuds = 2 * max(0, a.tJunctions)
         // Lisses et sablières : 1 lisse + 2 sablières pour les murs porteurs ; cloison selon le réglage
         let bearingFt = a.walls.filter { $0.type.bearing }.reduce(0) { $0 + $1.length } / U.ft
         let partFt = a.walls.filter { !$0.type.bearing }.reduce(0) { $0 + $1.length } / U.ft
         f.plateLinearFt = bearingFt * 3 + partFt * (a.partitionDoubleTop ? 3 : 2)
-        f.platePieces = Int(ceil(f.plateLinearFt / 16 - 1e-9))
+        // Pièces à acheter, mur par mur (1 lisse + 2 sablières, ou 1 + 1 pour une cloison)
+        var stock = [Int: Int]()
+        for w in a.walls {
+            let lines = w.type.bearing || a.partitionDoubleTop ? 3 : 2
+            for ft in Framing.plateCuts(lengthFt: w.length / U.ft) { stock[ft, default: 0] += lines }
+        }
+        f.platePieces = stock.values.reduce(0, +)
         f.plateWaste = a.waste == .perTenFeet ? Int(ceil(f.plateLinearFt / 160 - 1e-9))
             : (a.waste == .percent ? Int(ceil(Double(f.platePieces) * a.wastePct / 100 - 1e-9)) : 0)
+        if f.plateWaste > 0 { stock[16, default: 0] += f.plateWaste }
 
         var r = AssemblyResult(framing: f)
+        r.plateStock = stock
         let hFt = a.heightIn / 12
         let ext = a.walls.filter { $0.type == .exterior }
         let extFt = ext.reduce(0) { $0 + $1.length } / U.ft
@@ -756,14 +792,17 @@ enum Assembly {
 
         // Bon de commande
         var L = [OrderLine]()
-        L.append(OrderLine(category: "Ossature", item: "Montants \(a.lumber) \(f.studLabel)", qty: f.studs, unit: "mcx",
-                           note: "Entraxe \(Fmt.num(a.spacing, 1))″, marge comprise"))
+        L.append(OrderLine(category: "Ossature", item: a.fullLengthStuds ? "Montants \(a.lumber) × \(f.studLabel)" : "Montants \(a.lumber) \(f.studLabel)",
+                           qty: f.studs, unit: "mcx",
+                           note: "Mur de \(Fmt.ftIn(a.heightIn * U.inch)), entraxe \(Fmt.num(a.spacing, 1))″, marge comprise"))
         if f.cripples > 0 {
             L.append(OrderLine(category: "Ossature", item: "Montants \(a.lumber) pour montants de remplissage",
                                qty: Int(ceil(Double(f.cripples) / 3)), unit: "mcx", note: "\(f.cripples) bouts courts"))
         }
-        L.append(OrderLine(category: "Ossature", item: "Lisses et sablières \(a.lumber) 16 pi", qty: f.platePieces + f.plateWaste,
-                           unit: "mcx", note: "1 lisse + sablière double"))
+        for (ft, n) in stock.sorted(by: { $0.key > $1.key }) {
+            L.append(OrderLine(category: "Ossature", item: "Lisses et sablières \(a.lumber) × \(ft) pi", qty: n,
+                               unit: "mcx", note: "Mur par mur, 1 lisse + sablière double"))
+        }
         if r.blockingPieces > 0 {
             L.append(OrderLine(category: "Ossature", item: "Entremises \(a.lumber) 16 pi", qty: r.blockingPieces, unit: "mcx",
                                note: "1 rangée à mi-hauteur"))

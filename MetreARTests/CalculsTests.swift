@@ -346,4 +346,26 @@ final class CalculsTests: XCTestCase {
         let r: [SIMD2<Double>] = [[0, 0], [4, 0], [4, 3], [0, 3]]
         XCTAssertEqual(Quality.areaSigma(r, sigma: 0.01), 0.0707, accuracy: 1e-3)
     }
+
+    // MARK: Longueurs à acheter
+
+    func testMontantsEnLongueursPleines() {
+        func label(_ hFt: Double, _ margin: Double = 6) -> String {
+            Framing.compute(walls: [16 * U.ft], wallHeight: hFt * U.ft, corners: 0, openings: [], fullLength: true, cutMarginIn: margin).studLabel
+        }
+        XCTAssertEqual(label(9), "10 pi")     // mur de 9 pi → 2x4 × 10 pi
+        XCTAssertEqual(label(10), "12 pi")    // mur de 10 pi → 2x4 × 12 pi
+        XCTAssertEqual(label(8, 4), "8 pi")   // mur de 8 pi avec 4″ de marge → 8 pi
+    }
+
+    func testLissesMurParMur() {
+        XCTAssertEqual(Framing.plateCuts(lengthFt: 16), [16])
+        XCTAssertEqual(Framing.plateCuts(lengthFt: 10), [10])
+        XCTAssertEqual(Framing.plateCuts(lengthFt: 22), [16, 8])
+        XCTAssertEqual(Framing.plateCuts(lengthFt: 9), [10])
+        // Deux murs porteurs de 16 pi et 10 pi : 3 × 16 pi et 3 × 10 pi
+        let r = Assembly.compute(AssemblyInput(walls: [WallSpec(length: 16 * U.ft, type: .exterior), WallSpec(length: 10 * U.ft, type: .exterior)],
+                                               waste: .none))
+        XCTAssertEqual(r.plateStock, [16: 3, 10: 3])
+    }
 }

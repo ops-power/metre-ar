@@ -28,6 +28,8 @@ struct WallDetailSheet: View {
     @AppStorage("essence") private var speciesRaw = LumberSpecies.spf.rawValue
     @AppStorage("neigeKPa") private var snowKPa: Double = 2.5
     @AppStorage("porteeFermesPi") private var trussSpanFt: Double = 32
+    @AppStorage("montantsPleins") private var fullLength = true
+    @AppStorage("margeCoupe") private var cutMargin: Double = 6
     @Environment(\.dismiss) private var dismiss
 
     private let u = UnitPref.current
@@ -45,7 +47,8 @@ struct WallDetailSheet: View {
                     walls: [WallSpec(length: s.length, type: .exterior)], heightIn: (height / U.inch).rounded(), spacing: spacing,
                     lumber: lumber, load: LoadCase(rawValue: loadRaw) ?? .roof, corners: 0,
                     openings: openings.map { FramingOpening(width: $0.width, height: $0.height, isDoor: $0.type == "porte") },
-                    species: LumberSpecies(rawValue: speciesRaw) ?? .spf, snowKPa: snowKPa, supportedM: trussSpanFt * U.ft / 2))
+                    species: LumberSpecies(rawValue: speciesRaw) ?? .spf, snowKPa: snowKPa, supportedM: trussSpanFt * U.ft / 2,
+                    fullLengthStuds: fullLength, cutMarginIn: cutMargin))
                 Form {
                     Section {
                         LabeledContent("Longueur", value: Fmt.L(s.length)).font(.title3.weight(.semibold))
@@ -63,8 +66,9 @@ struct WallDetailSheet: View {
                         }
                     }
                     Section("Ossature de ce mur") {
-                        LabeledContent("Montants \(lumber)", value: "\(a.framing.studs) × \(a.framing.studLabel)")
-                        LabeledContent("Lisse + sablières", value: "\(a.framing.platePieces + a.framing.plateWaste) × 16 pi")
+                        LabeledContent("Montants", value: "\(a.framing.studs) × \(lumber) × \(a.framing.studLabel)")
+                        LabeledContent("Lisse + sablières", value: a.plateStock.sorted { $0.key > $1.key }
+                            .map { "\($0.value) × \($0.key) pi" }.joined(separator: " + "))
                         ForEach(Array(zip(openings, a.headers).enumerated()), id: \.offset) { _, p in
                             LabeledContent("Linteau \(p.0.label.lowercased()) \(Fmt.inches(p.0.width))",
                                            value: "\(p.1.size)\(p.1.fromTable ? " ✓" : "")")

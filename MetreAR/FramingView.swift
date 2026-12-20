@@ -69,6 +69,8 @@ struct FramingView: View {
     @AppStorage("essence") private var speciesRaw = LumberSpecies.spf.rawValue
     @AppStorage("neigeKPa") private var snowKPa: Double = 2.5
     @AppStorage("porteeFermesPi") private var trussSpanFt: Double = 32
+    @AppStorage("montantsPleins") private var fullLength = true
+    @AppStorage("margeCoupe") private var cutMargin: Double = 6
     @State private var includeCeiling = false
     @State private var tJunctions = 0
     @State private var newWall = ""
@@ -115,7 +117,7 @@ struct FramingView: View {
                       partitionDoubleTop: partitionDouble, blockingRow: blockingRow, gypsum4x12: gypsum4x12,
                       ceilingArea: includeCeiling ? floorArea : 0, sheathing: sheathing,
                       species: LumberSpecies(rawValue: speciesRaw) ?? .spf, snowKPa: snowKPa,
-                      supportedM: trussSpanFt * U.ft / 2)
+                      supportedM: trussSpanFt * U.ft / 2, fullLengthStuds: fullLength, cutMarginIn: cutMargin)
     }
 
     var body: some View {
@@ -124,9 +126,11 @@ struct FramingView: View {
         Form {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(r.studs) montants \(lumber)").font(.title2.weight(.bold))
-                    Text(r.studLabel).foregroundStyle(.secondary)
-                    Text("\(r.platePieces + r.plateWaste) × \(lumber) de 16 pi · \(a.sheathingSheets) \(sheathing) · \(a.gypsumSheets) gypse")
+                    Text("\(r.studs) × \(lumber) × \(r.studLabel)").font(.title2.weight(.bold))
+                    Text("Montants pour murs de \(Fmt.ftIn(heightIn * U.inch))").foregroundStyle(.secondary)
+                    Text(a.plateStock.sorted { $0.key > $1.key }.map { "\($0.value) × \(lumber) × \($0.key) pi" }.joined(separator: " · "))
+                        .font(.subheadline)
+                    Text("\(a.sheathingSheets) \(sheathing) · \(a.gypsumSheets) gypse").font(.subheadline).foregroundStyle(.secondary)
                         .font(.subheadline)
                 }
                 .padding(.vertical, 4)
@@ -176,6 +180,15 @@ struct FramingView: View {
                 .pickerStyle(.segmented)
                 Picker("Bois", selection: $lumber) { Text("2x4").tag("2x4"); Text("2x6").tag("2x6") }
                     .pickerStyle(.segmented)
+                Picker("Montants", selection: $fullLength) {
+                    Text("Longueurs pleines").tag(true); Text("Précoupés").tag(false)
+                }
+                .pickerStyle(.segmented)
+                if fullLength {
+                    Stepper(value: $cutMargin, in: 0...24, step: 1) {
+                        LabeledContent("Marge de coupe", value: Fmt.inches(cutMargin * U.inch))
+                    }
+                }
                 Stepper(value: $heightIn, in: 72...240, step: 1) {
                     LabeledContent("Hauteur des murs", value: Fmt.ftIn(heightIn * U.inch))
                 }
@@ -205,7 +218,9 @@ struct FramingView: View {
                 if r.wasteStuds > 0 { LabeledContent("Marge (\(waste.rawValue))", value: "+ \(r.wasteStuds)") }
                 LabeledContent("Total", value: "\(r.studs)").fontWeight(.semibold)
                 if r.cripples > 0 { LabeledContent("Montants de remplissage (bouts courts)", value: "\(r.cripples)") }
-                LabeledContent("Lisse + sablières", value: "\(Fmt.num(r.plateLinearFt, 0)) pi lin. → \(r.platePieces + r.plateWaste) × 16 pi")
+                ForEach(a.plateStock.sorted { $0.key > $1.key }, id: \.key) { ft, n in
+                    LabeledContent("Lisses et sablières \(lumber) × \(ft) pi", value: "\(n)")
+                }
                 if a.blockingPieces > 0 { LabeledContent("Entremises", value: "\(a.blockingPieces) × 16 pi") }
                 if a.sillPieces > 0 {
                     LabeledContent("Lisse d'assise (traité)", value: "\(a.sillPieces) × 16 pi")
@@ -344,6 +359,8 @@ struct SettingsView: View {
     @AppStorage("bois") private var lumber = "2x4"
     @AppStorage("marge") private var wasteRaw = WasteRule.perTenFeet.rawValue
     @AppStorage("monNom") private var myName = ""
+    @AppStorage("montantsPleins") private var fullLength = true
+    @AppStorage("margeCoupe") private var cutMargin: Double = 6
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
@@ -368,6 +385,10 @@ struct SettingsView: View {
                         Text("12″").tag(12.0); Text("16″").tag(16.0); Text("19,2″").tag(19.2); Text("24″").tag(24.0)
                     }
                     Picker("Bois", selection: $lumber) { Text("2x4").tag("2x4"); Text("2x6").tag("2x6") }
+                    Picker("Montants", selection: $fullLength) { Text("Longueurs pleines").tag(true); Text("Précoupés").tag(false) }
+                    if fullLength {
+                        Stepper("Marge de coupe : \(Fmt.inches(cutMargin * U.inch))", value: $cutMargin, in: 0...24, step: 1)
+                    }
                     Picker("Marge", selection: $wasteRaw) {
                         ForEach(WasteRule.allCases) { Text($0.rawValue).tag($0.rawValue) }
                     }
