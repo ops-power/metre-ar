@@ -7,6 +7,31 @@ enum RoomScene {
 
     static let wallColor = UIColor(red: 0.93, green: 0.91, blue: 0.86, alpha: 1)   // gypse
 
+    /// Murs de la mesure : ceux du scan (cloisons comprises) s'ils existent, sinon un par côté du contour.
+    static func segments(_ m: SavedMeasure) -> [WallSeg] {
+        let pts = m.outline ?? []
+        let h = m.wallHeight ?? 8 * U.ft
+        if let w = m.walls, !w.isEmpty { return w }
+        guard pts.count >= 3 else { return [] }
+        return pts.indices.map { i in
+            let a = pts[i], b = pts[(i + 1) % pts.count]
+            return WallSeg(x1: a.x, z1: a.z, x2: b.x, z2: b.z, height: h)
+        }
+    }
+
+    /// Mur sur lequel se trouve une ouverture (le plus proche, à moins de 40 cm).
+    static func wallIndex(for o: Opening, in segs: [WallSeg]) -> Int? {
+        var best: (Int, Double)?
+        for (i, s) in segs.enumerated() {
+            let dx = s.x2 - s.x1, dz = s.z2 - s.z1, l2 = dx * dx + dz * dz
+            guard l2 > 1e-6 else { continue }
+            let t = max(0, min(1, ((o.x - s.x1) * dx + (o.z - s.z1) * dz) / l2))
+            let d = hypot(o.x - (s.x1 + t * dx), o.z - (s.z1 + t * dz))
+            if d < 0.4, d < (best?.1 ?? .infinity) { best = (i, d) }
+        }
+        return best?.0
+    }
+
     static func make(_ m: SavedMeasure, transparentWalls: Bool = false) -> SCNScene {
         let scene = SCNScene()
         let pts = m.outline ?? []
@@ -26,12 +51,7 @@ enum RoomScene {
         scene.rootNode.addChildNode(floorNode)
 
         // Murs : ceux du scan (cloisons comprises) s'ils existent, sinon un par côté du contour
-        let segs: [WallSeg] = (m.walls?.isEmpty == false) ? m.walls!
-            : pts.indices.map { i in
-                let a = pts[i], b = pts[(i + 1) % pts.count]
-                return WallSeg(x1: a.x, z1: a.z, x2: b.x, z2: b.z, height: h)
-            }
-        for s in segs {
+        for (i, s) in segments(m).enumerated() {
             let a = PlanPoint(x: s.x1, z: s.z1), b = PlanPoint(x: s.x2, z: s.z2)
             let len = s.length
             let wh = s.height > 0.5 ? s.height : h
@@ -39,7 +59,7 @@ enum RoomScene {
             let wall = SCNBox(width: len, height: wh, length: 0.12, chamferRadius: 0)
             wall.firstMaterial = material(wallColor, transparency: transparentWalls ? 0.35 : 1)
             let node = SCNNode(geometry: wall)
-            node.name = "mur"
+            node.name = "mur:\(i)"
             node.position = SCNVector3((a.x + b.x) / 2, wh / 2, (a.z + b.z) / 2)
             node.eulerAngles.y = Float(-atan2(b.z - a.z, b.x - a.x))
             scene.rootNode.addChildNode(node)
@@ -47,7 +67,7 @@ enum RoomScene {
             let top = SCNBox(width: len, height: 0.03, length: 0.13, chamferRadius: 0)
             top.firstMaterial = material(UIColor(white: 0.3, alpha: 1))
             let topNode = SCNNode(geometry: top)
-            topNode.name = "mur"
+            topNode.name = "arete:\(i)"
             topNode.position = SCNVector3((a.x + b.x) / 2, wh, (a.z + b.z) / 2)
             topNode.eulerAngles = node.eulerAngles
             scene.rootNode.addChildNode(topNode)
@@ -62,12 +82,14 @@ enum RoomScene {
             let box = SCNBox(width: o.width, height: o.height, length: 0.14, chamferRadius: 0)
             box.firstMaterial = material(color, transparency: o.type == "porte" ? 1 : 0.7)
             let node = SCNNode(geometry: box)
+            node.name = "ouv:\(o.type):\(o.id.uuidString)"
             node.position = SCNVector3(o.x, o.sill + o.height / 2, o.z)
             node.eulerAngles.y = Float(-o.angle)
             scene.rootNode.addChildNode(node)
 
             let txt = "\(o.prefix)\(count[o.type]!)  \(Fmt.opening(o.width, o.height))"
             let label = textNode(txt)
+            label.name = "lbl:\(o.type)"
             label.position = SCNVector3(o.x, o.sill + o.height + 0.18, o.z)
             scene.rootNode.addChildNode(label)
         }
@@ -123,8 +145,25 @@ enum WallMode: String, CaseIterable, Identifiable {
 struct SceneKitView: UIViewRepresentable {
     let measure: SavedMeasure
     var wallMode: WallMode = .opaque
+    var showDoors = true
+    var showWindows = true
+    var selectedWall: Int?
+    var onTap: ((String) -> Void)?
 
-    final class Coordinator { var signature = "" }
+    final class Coordinator: NSObject {
+        var signature = ""
+        var onTap: ((String) -> Void)?
+        @objc func tapped(_ g: UITapGestureRecognizer) {
+            guard let v = g.view as? SCNView else { return }
+            // Premier élément touché qui est un mur ou une ouverture
+            for hit in v.hitTest(g.location(in: v), options: nil) {
+                if let n = hit.node.name, n.hasPrefix("mur:") || n.hasPrefix("ouv:") || n.hasPrefix("arete:") {
+                    onTap?(n.replacingOccurrences(of: "arete:", with: "mur:"))
+                    return
+                }
+            }
+        }
+    }
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     private var signature: String {
@@ -137,11 +176,14 @@ struct SceneKitView: UIViewRepresentable {
         v.autoenablesDefaultLighting = true
         v.antialiasingMode = .multisampling4X
         v.backgroundColor = .secondarySystemBackground
+        v.addGestureRecognizer(UITapGestureRecognizer(target: context.coordinator, action: #selector(Coordinator.tapped(_:))))
+        context.coordinator.onTap = onTap
         build(v, context)
         applyWalls(v)
         return v
     }
     func updateUIView(_ v: SCNView, context: Context) {
+        context.coordinator.onTap = onTap
         if context.coordinator.signature != signature { build(v, context) }
         applyWalls(v)
     }
@@ -155,9 +197,19 @@ struct SceneKitView: UIViewRepresentable {
     }
     private func applyWalls(_ v: SCNView) {
         v.scene?.rootNode.enumerateChildNodes { n, _ in
-            guard n.name == "mur" else { return }
-            n.isHidden = wallMode == .hidden
-            n.opacity = wallMode == .transparent ? 0.3 : 1
+            guard let name = n.name else { return }
+            if name.hasPrefix("mur:") || name.hasPrefix("arete:") {
+                n.isHidden = wallMode == .hidden
+                n.opacity = wallMode == .transparent ? 0.3 : 1
+                if name.hasPrefix("mur:") {
+                    let selected = name == "mur:\(selectedWall ?? -1)"
+                    n.geometry?.firstMaterial?.diffuse.contents = selected ? UIColor(red: 1, green: 0.8, blue: 0.2, alpha: 1) : RoomScene.wallColor
+                }
+            } else if name.hasPrefix("ouv:porte") || name == "lbl:porte" {
+                n.isHidden = !showDoors
+            } else if name.hasPrefix("ouv:fenetre") || name == "lbl:fenetre" {
+                n.isHidden = !showWindows
+            }
         }
     }
 }
@@ -169,6 +221,10 @@ struct Room3DView: View {
     let measureID: UUID
     @State private var addOpening = false
     @State private var wallMode: WallMode = .opaque
+    @State private var showDoors = true
+    @State private var showWindows = true
+    @State private var selectedWall: Int?
+    @State private var editingOpening: Opening?
     @State private var exportURL: URL?
     @State private var confirmDelete = false
     @Environment(\.dismiss) private var dismiss
@@ -176,20 +232,34 @@ struct Room3DView: View {
     var body: some View {
         if let r = store.project(projectID), let m = r.project.measures.first(where: { $0.id == measureID }) {
             VStack(spacing: 0) {
-                SceneKitView(measure: m, wallMode: wallMode)
+                SceneKitView(measure: m, wallMode: wallMode, showDoors: showDoors, showWindows: showWindows,
+                             selectedWall: selectedWall) { name in
+                    if name.hasPrefix("mur:"), let i = Int(name.dropFirst(4)) {
+                        selectedWall = i
+                    } else if name.hasPrefix("ouv:"), let id = UUID(uuidString: String(name.split(separator: ":").last ?? "")),
+                              let o = m.openings?.first(where: { $0.id == id }) {
+                        editingOpening = o
+                    }
+                }
                     .frame(maxHeight: .infinity)
                     .overlay(alignment: .top) {
-                        Picker("Murs", selection: $wallMode) {
-                            ForEach(WallMode.allCases) { Text($0.rawValue).tag($0) }
+                        VStack(spacing: 6) {
+                            Picker("Murs", selection: $wallMode) {
+                                ForEach(WallMode.allCases) { Text($0.rawValue).tag($0) }
+                            }
+                            .pickerStyle(.segmented)
+                            HStack(spacing: 8) {
+                                FilterChip(title: "Portes", icon: "door.left.hand.closed", on: $showDoors)
+                                FilterChip(title: "Fenêtres", icon: "window.vertical.closed", on: $showWindows)
+                            }
                         }
-                        .pickerStyle(.segmented)
                         .frame(maxWidth: 300)
                         .padding(6)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
                         .padding(8)
                     }
                     .overlay(alignment: .bottomLeading) {
-                        Text("Tournez avec un doigt, zoomez en pinçant")
+                        Text("Touchez un mur ou une ouverture pour ses mesures")
                             .font(.caption2).padding(6).background(.ultraThinMaterial, in: Capsule()).padding(8)
                     }
                 List {
@@ -211,8 +281,11 @@ struct Room3DView: View {
                         let list = m.openings ?? []
                         ForEach(Array(list.enumerated()), id: \.element.id) { i, o in
                             let n = list[..<i].filter { $0.type == o.type }.count + 1
-                            LabeledContent("\(o.prefix)\(n) · \(o.label)",
-                                           value: Fmt.opening(o.width, o.height) + (o.sill > 0.05 ? " · allège \(Fmt.S(o.sill))" : ""))
+                            Button { editingOpening = o } label: {
+                                LabeledContent("\(o.prefix)\(n) · \(o.label)",
+                                               value: Fmt.opening(o.width, o.height) + (o.sill > 0.05 ? " · allège \(Fmt.S(o.sill))" : ""))
+                            }
+                            .foregroundStyle(.primary)
                         }
                         .onDelete { idx in
                             var n = m; n.openings?.remove(atOffsets: idx); store.update(measure: n, in: projectID)
@@ -249,6 +322,16 @@ struct Room3DView: View {
                 exportURL = RoomScene.make(m).write(to: url, options: nil, delegate: nil, progressHandler: nil) ? url : nil
             }
             .sheet(isPresented: $addOpening) { OpeningForm(store: store, projectID: projectID, measure: m) }
+            .sheet(item: Binding(get: { selectedWall.map { WallRef(index: $0) } }, set: { selectedWall = $0?.index })) { w in
+                WallDetailSheet(store: store, projectID: projectID, measure: m, index: w.index) { o in
+                    selectedWall = nil
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { editingOpening = o }
+                }
+                .presentationDetents([.medium, .large])
+            }
+            .sheet(item: $editingOpening) { o in
+                OpeningEditSheet(store: store, projectID: projectID, measure: m, opening: o)
+            }
         } else {
             Text("Mesure supprimée.").foregroundStyle(.secondary)
         }
@@ -347,5 +430,25 @@ struct OpeningForm: View {
         if m.wallHeight == nil { m.wallHeight = 8 * U.ft }
         store.update(measure: m, in: projectID)
         dismiss()
+    }
+}
+
+
+struct WallRef: Identifiable { let index: Int; var id: Int { index } }
+
+/// Bouton filtre (allumé / éteint).
+struct FilterChip: View {
+    let title: String
+    let icon: String
+    @Binding var on: Bool
+    var body: some View {
+        Button { on.toggle() } label: {
+            Label(title, systemImage: icon).font(.caption.weight(.semibold))
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .background(on ? Color.accentColor.opacity(0.2) : Color.clear, in: Capsule())
+                .overlay(Capsule().stroke(on ? Color.accentColor : Color.secondary.opacity(0.5), lineWidth: 1))
+                .foregroundStyle(on ? Color.accentColor : .secondary)
+        }
+        .buttonStyle(.plain)
     }
 }

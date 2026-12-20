@@ -103,6 +103,8 @@ struct ProjectsHome: View {
     @State private var settings = false
     @State private var importing = false
     @State private var importMessage: String?
+    @State private var tab = 0                 // 0 Projets, 1 Clients
+    @State private var newClient: Client?
     @AppStorage(UnitPref.key) private var unitsRaw = UnitPref.imperial.rawValue
 
     private var results: [(client: Client, project: Project)] {
@@ -119,7 +121,45 @@ struct ProjectsHome: View {
         NavigationStack(path: $path) {
             let all = results
             let ongoing = all.filter { !$0.project.isDone }, done = all.filter { $0.project.isDone }
+            let clients = store.search(query).clients
             List {
+                Section {
+                    Picker("Affichage", selection: $tab) {
+                        Text("Projets").tag(0)
+                        Text("Clients").tag(1)
+                    }
+                    .pickerStyle(.segmented)
+                    .listRowBackground(Color.clear)
+                    .listRowInsets(EdgeInsets())
+                }
+                if tab == 1 {
+                    Section {
+                        Button { newClient = Client(name: "") } label: {
+                            Label("Nouveau client", systemImage: "person.crop.circle.badge.plus")
+                                .font(.title3.weight(.semibold)).padding(.vertical, 6)
+                        }
+                    }
+                    Section("Clients (\(clients.count))") {
+                        if clients.isEmpty {
+                            Text(query.isEmpty ? "Aucun client." : "Aucun résultat.").foregroundStyle(.secondary)
+                        }
+                        ForEach(clients) { c in
+                            NavigationLink { ClientDetailView(store: store, clientID: c.id) } label: {
+                                HStack {
+                                    ClientRow(client: c)
+                                    Spacer()
+                                    let n = c.projects.filter { !$0.isDone }.count
+                                    if n > 0 {
+                                        Text("\(n) en cours").font(.caption.weight(.semibold))
+                                            .padding(.horizontal, 8).padding(.vertical, 3)
+                                            .background(Color.accentColor.opacity(0.15), in: Capsule())
+                                            .foregroundStyle(Color.accentColor)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
                 Section {
                     Button { newProject = true } label: {
                         Label("Nouveau projet", systemImage: "plus.circle.fill")
@@ -149,14 +189,13 @@ struct ProjectsHome: View {
                         }
                     }
                 }
+                }
             }
-            .searchable(text: $query, prompt: "Projet, client, adresse, n°…")
-            .navigationTitle("Projets")
+            .searchable(text: $query, prompt: tab == 0 ? "Projet, client, adresse, n°…" : "Nom, adresse, téléphone, courriel…")
+            .navigationTitle(tab == 0 ? "Projets" : "Clients")
+            .sheet(item: $newClient) { c in ClientForm(client: c) { store.save(client: $0) } }
             .navigationDestination(for: UUID.self) { ProjectHub(store: store, projectID: $0) }
             .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    NavigationLink { ClientsDirectory(store: store) } label: { Label("Clients", systemImage: "person.2") }
-                }
                 ToolbarItemGroup(placement: .primaryAction) {
                     Button { quick = .surface } label: { Label("Mesure rapide", systemImage: "ruler") }
                     Button { settings = true } label: { Label("Réglages", systemImage: "gearshape") }
