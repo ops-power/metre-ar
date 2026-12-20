@@ -752,6 +752,8 @@ struct PlanScreen: View {
     let measureID: UUID
     @State private var url: URL?
     @State private var confirmSquare = false
+    @State private var confirmDelete = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         if let r = store.project(projectID), let m = r.project.measures.first(where: { $0.id == measureID }) {
@@ -783,8 +785,17 @@ struct PlanScreen: View {
                         Button { confirmSquare = true } label: { Label("Équerrer", systemImage: "square.on.square.dashed") }
                     }
                     if let url { ShareLink(item: url) { Label("Plan PDF", systemImage: "square.and.arrow.up") } }
+                    Button(role: .destructive) { confirmDelete = true } label: { Label("Supprimer", systemImage: "trash") }
                 }
             }
+            .confirmationDialog("Supprimer « \(m.name) » ?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Supprimer la mesure", role: .destructive) {
+                    if let i = r.project.measures.firstIndex(where: { $0.id == m.id }) {
+                        dismiss()
+                        store.deleteMeasures(projectID: projectID, at: IndexSet(integer: i))
+                    }
+                }
+            } message: { Text("La mesure, son plan et sa vue 3D seront supprimés.") }
             .task(id: "\(m.area)-\(m.openings?.count ?? 0)-\(m.wallHeight ?? 0)") {
                 url = PlanPDF.make(pages: [page], fileName: "Plan-\(r.project.number)-\(m.name).pdf")
             }

@@ -299,10 +299,15 @@ struct ProjectHub: View {
                     if p.measures.isEmpty {
                         Text("Aucune mesure. Touchez « Mesurer ».").foregroundStyle(.secondary)
                     }
-                    ForEach(Array(p.measures.reversed().prefix(3))) { m in
+                    let recent = Array(p.measures.reversed().prefix(3))
+                    ForEach(recent) { m in
                         NavigationLink { PlanScreen(store: store, projectID: p.id, measureID: m.id) } label: {
                             MeasureRow(m: m, image: store.image(m.photo))
                         }
+                    }
+                    .onDelete { idx in
+                        let ids = idx.map { recent[$0].id }
+                        store.deleteMeasures(projectID: p.id, at: IndexSet(ids.compactMap { id in p.measures.firstIndex { $0.id == id } }))
                     }
                     if p.measures.count > 3 {
                         NavigationLink { AllMeasuresView(store: store, projectID: p.id) } label: {
@@ -491,6 +496,14 @@ struct Models3DList: View {
                             Text("\(Fmt.A(m.area)) · \((m.openings ?? []).count) ouverture(s)").font(.caption).foregroundStyle(.secondary)
                         }
                     }
+                }
+                .onDelete { idx in
+                    let all = store.project(projectID)?.project.measures ?? []
+                    let ids = idx.map { list[$0].id }
+                    store.deleteMeasures(projectID: projectID, at: IndexSet(ids.compactMap { id in all.firstIndex { $0.id == id } }))
+                }
+                if !list.isEmpty {
+                    Text("Glissez un modèle vers la gauche pour le supprimer.").font(.caption).foregroundStyle(.secondary)
                 }
             }
             Section {

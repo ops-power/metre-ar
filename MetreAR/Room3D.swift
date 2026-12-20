@@ -39,6 +39,7 @@ enum RoomScene {
             let wall = SCNBox(width: len, height: wh, length: 0.12, chamferRadius: 0)
             wall.firstMaterial = material(wallColor, transparency: transparentWalls ? 0.35 : 1)
             let node = SCNNode(geometry: wall)
+            node.name = "mur"
             node.position = SCNVector3((a.x + b.x) / 2, wh / 2, (a.z + b.z) / 2)
             node.eulerAngles.y = Float(-atan2(b.z - a.z, b.x - a.x))
             scene.rootNode.addChildNode(node)
@@ -46,6 +47,7 @@ enum RoomScene {
             let top = SCNBox(width: len, height: 0.03, length: 0.13, chamferRadius: 0)
             top.firstMaterial = material(UIColor(white: 0.3, alpha: 1))
             let topNode = SCNNode(geometry: top)
+            topNode.name = "mur"
             topNode.position = SCNVector3((a.x + b.x) / 2, wh, (a.z + b.z) / 2)
             topNode.eulerAngles = node.eulerAngles
             scene.rootNode.addChildNode(topNode)
@@ -110,9 +112,24 @@ enum RoomScene {
     }
 }
 
+/// Affichage des murs dans la vue 3D.
+enum WallMode: String, CaseIterable, Identifiable {
+    case opaque = "Opaques", transparent = "Transparents", hidden = "Masqués"
+    var id: String { rawValue }
+}
+
+/// Vue SceneKit : la scène n'est reconstruite que si la mesure change (hauteur, ouvertures, murs) ;
+/// l'affichage des murs s'applique directement aux murs existants, sans perdre l'angle de vue.
 struct SceneKitView: UIViewRepresentable {
-    let scene: SCNScene
-    let camera: SCNNode
+    let measure: SavedMeasure
+    var wallMode: WallMode = .opaque
+
+    final class Coordinator { var signature = "" }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    private var signature: String {
+        "\(measure.wallHeight ?? 0)-\((measure.openings ?? []).map(\.id))-\(measure.walls?.count ?? 0)-\(measure.outline?.count ?? 0)"
+    }
 
     func makeUIView(context: Context) -> SCNView {
         let v = SCNView()
@@ -120,16 +137,28 @@ struct SceneKitView: UIViewRepresentable {
         v.autoenablesDefaultLighting = true
         v.antialiasingMode = .multisampling4X
         v.backgroundColor = .secondarySystemBackground
-        configure(v)
+        build(v, context)
+        applyWalls(v)
         return v
     }
     func updateUIView(_ v: SCNView, context: Context) {
-        if v.scene !== scene { configure(v) }
+        if context.coordinator.signature != signature { build(v, context) }
+        applyWalls(v)
     }
-    private func configure(_ v: SCNView) {
-        scene.rootNode.addChildNode(camera)
+    private func build(_ v: SCNView, _ context: Context) {
+        let scene = RoomScene.make(measure)
+        let cam = RoomScene.camera(for: measure)
+        scene.rootNode.addChildNode(cam)
         v.scene = scene
-        v.pointOfView = camera
+        v.pointOfView = cam
+        context.coordinator.signature = signature
+    }
+    private func applyWalls(_ v: SCNView) {
+        v.scene?.rootNode.enumerateChildNodes { n, _ in
+            guard n.name == "mur" else { return }
+            n.isHidden = wallMode == .hidden
+            n.opacity = wallMode == .transparent ? 0.3 : 1
+        }
     }
 }
 
@@ -139,28 +168,29 @@ struct Room3DView: View {
     let projectID: UUID
     let measureID: UUID
     @State private var addOpening = false
-    @State private var transparent = false
+    @State private var wallMode: WallMode = .opaque
     @State private var exportURL: URL?
+    @State private var confirmDelete = false
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
         if let r = store.project(projectID), let m = r.project.measures.first(where: { $0.id == measureID }) {
-            let scene = RoomScene.make(m, transparentWalls: transparent)
             VStack(spacing: 0) {
-                SceneKitView(scene: scene, camera: RoomScene.camera(for: m))
+                SceneKitView(measure: m, wallMode: wallMode)
                     .frame(maxHeight: .infinity)
-                    .id("\(m.wallHeight ?? 0)-\(m.openings?.count ?? 0)-\(transparent)")
-                    .overlay(alignment: .topLeading) {
+                    .overlay(alignment: .top) {
+                        Picker("Murs", selection: $wallMode) {
+                            ForEach(WallMode.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(maxWidth: 300)
+                        .padding(6)
+                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 10))
+                        .padding(8)
+                    }
+                    .overlay(alignment: .bottomLeading) {
                         Text("Tournez avec un doigt, zoomez en pinçant")
                             .font(.caption2).padding(6).background(.ultraThinMaterial, in: Capsule()).padding(8)
-                    }
-                    .overlay(alignment: .topTrailing) {
-                        Button { transparent.toggle() } label: {
-                            Label(transparent ? "Murs opaques" : "Murs transparents",
-                                  systemImage: transparent ? "square.fill" : "square.dashed")
-                                .font(.caption.weight(.semibold)).padding(8)
-                                .background(.ultraThinMaterial, in: Capsule())
-                        }
-                        .padding(8)
                     }
                 List {
                     Section("Surfaces") {
@@ -195,9 +225,23 @@ struct Room3DView: View {
             .navigationTitle("\(m.name) · 3D")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                if let exportURL {
-                    ShareLink(item: exportURL) { Label("Modèle 3D", systemImage: "square.and.arrow.up") }
+                Menu {
+                    if let exportURL {
+                        ShareLink(item: exportURL) { Label("Partager le modèle 3D", systemImage: "square.and.arrow.up") }
+                    }
+                    Button(role: .destructive) { confirmDelete = true } label: { Label("Supprimer", systemImage: "trash") }
+                } label: { Image(systemName: "ellipsis.circle") }
+            }
+            .confirmationDialog("Supprimer « \(m.name) » ?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Supprimer", role: .destructive) {
+                    let all = r.project.measures
+                    if let i = all.firstIndex(where: { $0.id == m.id }) {
+                        dismiss()
+                        store.deleteMeasures(projectID: projectID, at: IndexSet(integer: i))
+                    }
                 }
+            } message: {
+                Text(m.kind == "piece" ? "La pièce scannée et son modèle 3D seront supprimés." : "La mesure et sa vue 3D seront supprimées.")
             }
             .task(id: "\(m.wallHeight ?? 0)-\(m.openings?.count ?? 0)") {
                 let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(m.name)-3D.usdz")
