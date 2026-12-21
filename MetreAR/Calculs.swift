@@ -543,8 +543,10 @@ enum Framing {
         r.wallFeet = walls.reduce(0, +) / U.ft
         let needed = wallHeight / U.inch - 1.5 * Double(plates)
         if fullLength {
-            // Longueur pleine à acheter : montant + marge de coupe, arrondi à la longueur vendue au-dessus
-            let ft = stockLengths.first { Double($0) * 12 >= needed + cutMarginIn - 1e-6 } ?? stockLengths[stockLengths.count - 1]
+            // Règle de chantier : mur de 8 pi ou moins → 2x4 × 8 pi ;
+            // au-dessus, première longueur vendue plus longue que le mur (9 pi → 10 pi, 10 pi → 12 pi)
+            let hIn = wallHeight / U.inch
+            let ft = hIn <= 96.5 ? 8 : (stockLengths.first { Double($0) * 12 > hIn + 0.5 } ?? stockLengths[stockLengths.count - 1])
             r.studStockFt = ft
             r.studLengthIn = Double(ft) * 12
             r.studLabel = "\(ft) pi"

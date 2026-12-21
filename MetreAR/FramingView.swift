@@ -185,9 +185,8 @@ struct FramingView: View {
                 }
                 .pickerStyle(.segmented)
                 if fullLength {
-                    Stepper(value: $cutMargin, in: 0...24, step: 1) {
-                        LabeledContent("Marge de coupe", value: Fmt.inches(cutMargin * U.inch))
-                    }
+                    Text("Mur de 8 pi ou moins : 8 pi · au-dessus : longueur suivante (9 pi → 10 pi, 10 pi → 12 pi)")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Stepper(value: $heightIn, in: 72...240, step: 1) {
                     LabeledContent("Hauteur des murs", value: Fmt.ftIn(heightIn * U.inch))
@@ -386,9 +385,7 @@ struct SettingsView: View {
                     }
                     Picker("Bois", selection: $lumber) { Text("2x4").tag("2x4"); Text("2x6").tag("2x6") }
                     Picker("Montants", selection: $fullLength) { Text("Longueurs pleines").tag(true); Text("Précoupés").tag(false) }
-                    if fullLength {
-                        Stepper("Marge de coupe : \(Fmt.inches(cutMargin * U.inch))", value: $cutMargin, in: 0...24, step: 1)
-                    }
+
                     Picker("Marge", selection: $wasteRaw) {
                         ForEach(WasteRule.allCases) { Text($0.rawValue).tag($0.rawValue) }
                     }

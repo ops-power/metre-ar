@@ -350,12 +350,15 @@ final class CalculsTests: XCTestCase {
     // MARK: Longueurs à acheter
 
     func testMontantsEnLongueursPleines() {
-        func label(_ hFt: Double, _ margin: Double = 6) -> String {
-            Framing.compute(walls: [16 * U.ft], wallHeight: hFt * U.ft, corners: 0, openings: [], fullLength: true, cutMarginIn: margin).studLabel
+        func label(_hFt: Double) -> String {
+            Framing.compute(walls: [16 * U.ft], wallHeight: _hFt * U.ft, corners: 0, openings: [], fullLength: true).studLabel
         }
-        XCTAssertEqual(label(9), "10 pi")     // mur de 9 pi → 2x4 × 10 pi
-        XCTAssertEqual(label(10), "12 pi")    // mur de 10 pi → 2x4 × 12 pi
-        XCTAssertEqual(label(8, 4), "8 pi")   // mur de 8 pi avec 4″ de marge → 8 pi
+        XCTAssertEqual(label(_hFt: 8), "8 pi")      // mur de 8 pi → 2x4 × 8 pi
+        XCTAssertEqual(label(_hFt: 9), "10 pi")     // mur de 9 pi → 2x4 × 10 pi
+        XCTAssertEqual(label(_hFt: 10), "12 pi")    // mur de 10 pi → 2x4 × 12 pi
+        XCTAssertEqual(label(_hFt: 11), "12 pi")
+        XCTAssertEqual(label(_hFt: 12), "14 pi")
+        XCTAssertEqual(label(_hFt: 7.5), "8 pi")
     }
 
     func testLissesMurParMur() {
