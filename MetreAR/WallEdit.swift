@@ -49,7 +49,7 @@ struct WallDetailSheet: View {
                     openings: openings.map { FramingOpening(width: $0.width, height: $0.height, isDoor: $0.type == "porte") },
                     species: LumberSpecies(rawValue: speciesRaw) ?? .spf, snowKPa: snowKPa, supportedM: trussSpanFt * U.ft / 2,
                     fullLengthStuds: fullLength, cutMarginIn: cutMargin))
-                Form {
+                KeyboardForm {
                     Section {
                         LabeledContent("Longueur", value: Fmt.L(s.length)).font(.title3.weight(.semibold))
                         LabeledContent("Hauteur", value: Fmt.L(height))
@@ -143,7 +143,7 @@ struct OpeningEditSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            KeyboardForm {
                 Picker("Type", selection: $type) {
                     Text("Porte").tag("porte"); Text("Fenêtre").tag("fenetre"); Text("Ouverture").tag("ouverture")
                 }
@@ -202,4 +202,26 @@ struct OpeningEditSheet: View {
         store.update(measure: m, in: projectID)
         dismiss()
     }
+}
+
+
+/// Formulaire avec une barre « OK » au-dessus du clavier (le clavier numérique de l'iPhone n'a pas de touche OK)
+/// et fermeture du clavier en faisant défiler.
+struct KeyboardForm<Content: View>: View {
+    let content: Content
+    init(@ViewBuilder content: () -> Content) { self.content = content() }
+    var body: some View {
+        Form { content }
+            .scrollDismissesKeyboard(.interactively)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("OK") { hideKeyboard() }.fontWeight(.semibold)
+                }
+            }
+    }
+}
+
+func hideKeyboard() {
+    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
 }

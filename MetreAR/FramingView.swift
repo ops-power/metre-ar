@@ -123,7 +123,7 @@ struct FramingView: View {
     var body: some View {
         let a = Assembly.compute(input)
         let r = a.framing
-        Form {
+        KeyboardForm {
             Section {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(r.studs) × \(lumber) × \(r.studLabel)").font(.title2.weight(.bold))
@@ -364,7 +364,7 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            KeyboardForm {
                 Section {
                     TextField("Votre nom (ex. Marc)", text: $myName)
                 } header: { Text("Vous") } footer: {

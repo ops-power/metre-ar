@@ -131,7 +131,7 @@ struct LoadForm: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            KeyboardForm {
                 Section("Matériau") {
                     Picker("Matériau", selection: $materialID) {
                         ForEach(materialGroups, id: \.self) { g in

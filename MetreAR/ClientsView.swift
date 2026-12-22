@@ -78,7 +78,7 @@ struct ClientForm: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            KeyboardForm {
                 Section("Client") {
                     TextField("Nom ou entreprise", text: $client.name)
                     TextField("Adresse", text: $client.address, axis: .vertical)
@@ -183,7 +183,7 @@ struct ProjectForm: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            KeyboardForm {
                 Section("Projet") {
                     TextField("Numéro de projet", text: $number)
                     TextField("Nom (ex. Fondation garage)", text: $name)
@@ -222,7 +222,7 @@ struct ProjectEditForm: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            KeyboardForm {
                 Section("Projet") {
                     TextField("Numéro de projet", text: $project.number)
                     TextField("Nom", text: $project.name)

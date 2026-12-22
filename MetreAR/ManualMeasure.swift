@@ -62,7 +62,7 @@ struct ManualMeasureForm: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            KeyboardForm {
                 Section {
                     TextField("Nom (ex. Gravier entrée)", text: $name)
                     Picker("Forme", selection: $shape) {
@@ -113,6 +113,18 @@ struct ManualMeasureForm: View {
                     row("À commander", order.map { Fmt.V($0, imperial ? .imperial : .metric) } ?? "–")
                     if let t = tonnes { row("Poids approx.", "≈ \(Fmt.num(t, 1)) t") }
                 }
+            }
+            .safeAreaInset(edge: .bottom) {
+                HStack(spacing: 12) {
+                    Button { hideKeyboard(); dismiss() } label: { Text("Annuler").frame(maxWidth: .infinity) }
+                        .buttonStyle(.bordered)
+                    Button { hideKeyboard(); save() } label: { Text("Ajouter").fontWeight(.semibold).frame(maxWidth: .infinity) }
+                        .buttonStyle(.borderedProminent)
+                        .disabled(volume == nil)
+                }
+                .controlSize(.large)
+                .padding()
+                .background(.bar)
             }
             .navigationTitle("Saisie manuelle")
             .navigationBarTitleDisplayMode(.inline)

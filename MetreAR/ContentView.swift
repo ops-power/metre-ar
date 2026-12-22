@@ -286,7 +286,7 @@ struct ResultsView: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            KeyboardForm {
                 if model.mode == .height {
                     Section("Hauteurs mesurées") {
                         if model.heightReadings.isEmpty {

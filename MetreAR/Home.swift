@@ -242,7 +242,7 @@ struct NewProjectSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            KeyboardForm {
                 Section("Client") {
                     if !store.clients.isEmpty {
                         Picker("Client", selection: $useExisting) {

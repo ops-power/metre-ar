@@ -849,7 +849,7 @@ struct PlansView: View {
                     UIImage(contentsOfFile: store.photoURL(ph).path)?.preparingThumbnail(of: CGSize(width: 1000, height: 1000))
                 }
             } ?? []
-            Form {
+            KeyboardForm {
                 if client.projects.isEmpty {
                     Text("Ce client n'a pas encore de projet. Créez un projet et ajoutez des mesures.").foregroundStyle(.secondary)
                 } else {

@@ -186,7 +186,7 @@ struct RoomSaveSheet: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            KeyboardForm {
                 Section("Pièce") {
                     TextField("Nom (ex. Salon)", text: $name)
                     LabeledContent("Plancher", value: Fmt.A(result.area))

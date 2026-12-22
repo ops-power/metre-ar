@@ -363,7 +363,7 @@ struct OpeningForm: View {
 
     var body: some View {
         NavigationStack {
-            Form {
+            KeyboardForm {
                 Picker("Type", selection: $type) {
                     Text("Porte").tag("porte"); Text("Fenêtre").tag("fenetre"); Text("Ouverture").tag("ouverture")
                 }
