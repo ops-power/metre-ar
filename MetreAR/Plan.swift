@@ -759,13 +759,15 @@ struct PlanScreen: View {
         if let r = store.project(projectID), let m = r.project.measures.first(where: { $0.id == measureID }) {
             let page = AnyView(MeasurePlanPage(measure: m, client: r.client, project: r.project,
                                                excavation: !(m.depthMarks ?? []).isEmpty && m.kind != "hauteur"))
-            GeometryReader { geo in
-                let s = min(geo.size.width / 612, 1.5)
-                ScrollView([.vertical, .horizontal]) {
-                    page
-                        .scaleEffect(s, anchor: .topLeading)
-                        .frame(width: 612 * s, height: 792 * s, alignment: .topLeading)
-                        .shadow(radius: 3)
+            Group {
+                if let url {
+                    PDFKitView(url: url, version: "\(m.area)-\(m.openings?.count ?? 0)-\(m.wallHeight ?? 0)-\(m.outline?.count ?? 0)")
+                        .overlay(alignment: .bottom) {
+                            Text("Pincez pour zoomer · touchez deux fois pour agrandir")
+                                .font(.caption2).padding(6).background(.ultraThinMaterial, in: Capsule()).padding(10)
+                        }
+                } else {
+                    ProgressView("Préparation du plan…").frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
             .background(Color(.systemGray5))

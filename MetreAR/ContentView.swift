@@ -78,7 +78,7 @@ struct MeasureView: View {
     private var topBar: some View {
         VStack(spacing: 10) {
             HStack(spacing: 8) {
-                roundButton("xmark", "Fermer la mesure") { dismiss() }
+                roundButton("xmark", "Fermer la mesure", size: 46) { model.detach(); dismiss() }
                 Spacer(minLength: 4)
                 if let onSwitch {
                     ModeStrip(current: CaptureKind(task: model.task), onSwitch: onSwitch)
@@ -89,6 +89,7 @@ struct MeasureView: View {
                         ForEach(UnitPref.allCases) { Text($0.rawValue).tag($0) }
                     }
                     Button(role: .destructive) { model.reset() } label: { Label("Tout effacer", systemImage: "trash") }
+                    Button { model.detach(); dismiss() } label: { Label("Quitter la mesure", systemImage: "xmark.circle") }
                 } label: {
                     Image(systemName: "ellipsis").font(.headline).frame(width: 40, height: 40)
                         .background(.ultraThinMaterial, in: Circle())
@@ -179,6 +180,7 @@ struct MeasureView: View {
             Image(systemName: icon).font(size > 44 ? .title3.weight(.semibold) : .headline)
                 .frame(width: size, height: size)
                 .background(.ultraThinMaterial, in: Circle())
+                .contentShape(Rectangle().inset(by: -8))      // zone de toucher plus grande
         }
         .accessibilityLabel(label)
     }
@@ -451,7 +453,15 @@ struct ResultsView: View {
             }
             .navigationTitle("Résultats")
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Continuer à mesurer") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) {
+                    Menu("Retour") {
+                        Button { dismiss() } label: { Label("Continuer à mesurer", systemImage: "camera.viewfinder") }
+                        Button(role: .destructive) {
+                            dismiss()
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { onSaved() }   // ferme aussi la caméra
+                        } label: { Label("Quitter sans enregistrer", systemImage: "xmark.circle") }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Enregistrer", action: save).fontWeight(.semibold).disabled(!model.canSave || saving)
                 }

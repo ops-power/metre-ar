@@ -137,14 +137,29 @@ struct ImportedPlanViewer: View {
 
 struct PDFKitView: UIViewRepresentable {
     let url: URL
+    var version = ""           // change quand le contenu du fichier change (même nom de fichier)
+
+    final class Coordinator { var loaded = "" }
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
     func makeUIView(context: Context) -> PDFView {
         let v = PDFView()
         v.autoScales = true
         v.displayMode = .singlePageContinuous
-        v.document = PDFDocument(url: url)
+        v.backgroundColor = .systemGray5
+        load(v, context)
         return v
     }
-    func updateUIView(_ uiView: PDFView, context: Context) {}
+    func updateUIView(_ v: PDFView, context: Context) {
+        if context.coordinator.loaded != "\(url.path)#\(version)" { load(v, context) }
+    }
+    private func load(_ v: PDFView, _ context: Context) {
+        v.document = PDFDocument(url: url)
+        v.autoScales = true
+        v.minScaleFactor = v.scaleFactorForSizeToFit * 0.8
+        v.maxScaleFactor = max(v.scaleFactorForSizeToFit, 0.1) * 8   // zoom jusqu'à 8×, le dessin reste net
+        context.coordinator.loaded = "\(url.path)#\(version)"
+    }
 }
 
 struct ZoomImage: View {

@@ -105,6 +105,7 @@ final class MeasureModel: ObservableObject {
     private(set) var pointSigma: [Double] = []
     private var recent: [SIMD3<Float>] = []
     private var samples: [SIMD3<Float>] = []
+    private var samplingFrames = 0
     private var lastCam: (pos: SIMD3<Float>, t: TimeInterval)?
     private var speed: Double = 0
     var lidar: Bool { ARWorldTrackingConfiguration.supportsFrameSemantics(.sceneDepth) }
@@ -222,7 +223,18 @@ final class MeasureModel: ObservableObject {
         guard target != nil, sampling == nil else { return }
         if mode == .depth && contour.isEmpty { return }
         samples = []
+        samplingFrames = 0
         sampling = 0
+    }
+
+    /// Fin de la moyenne : pose le point avec les lectures obtenues (au moins 4), sinon annule avec une vibration.
+    private func finishSampling() {
+        if samples.count >= 4, let m = Calc.median(samples) {
+            commit(m)
+        } else {
+            sampling = nil
+            UINotificationFeedbackGenerator().notificationOccurred(.error)
+        }
     }
 
     private func commit(_ p: SIMD3<Float>) {
@@ -346,8 +358,11 @@ final class MeasureModel: ObservableObject {
                 sampling = Double(samples.count) / 10
                 if samples.count >= 10, let m = Calc.median(samples) { commit(m) }
             }
-        } else if sampling != nil {
-            sampling = nil   // visée perdue pendant la moyenne : on annule
+        }
+        // Jamais plus de 1,5 s (45 visées) : on pose avec ce qu'on a, ou on annule clairement
+        if sampling != nil {
+            samplingFrames += 1
+            if target == nil || samplingFrames >= 45 { finishSampling() }
         }
         // Vitesse de l'iPhone
         let cm = v.cameraTransform.matrix

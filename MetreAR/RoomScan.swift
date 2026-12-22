@@ -156,7 +156,15 @@ struct RoomScanView: View {
                             .background(jaune, in: Capsule()).foregroundStyle(.black)
                     }
                 } else if ctl.result == nil {
-                    ProgressView("Création du modèle 3D…").padding().background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                    VStack(spacing: 10) {
+                        if let e = ctl.error {
+                            Text("Le modèle n'a pas pu être créé : \(e)").font(.footnote).multilineTextAlignment(.center)
+                        } else {
+                            ProgressView("Création du modèle 3D…")
+                        }
+                        Button("Quitter") { ctl.cancel(); dismiss() }.buttonStyle(.bordered)
+                    }
+                    .padding().background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
                 }
             }
             .padding()
