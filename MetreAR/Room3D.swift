@@ -227,11 +227,20 @@ struct Room3DView: View {
     @State private var editingOpening: Opening?
     @State private var exportURL: URL?
     @State private var confirmDelete = false
+    @State private var showDetails = false
     @Environment(\.dismiss) private var dismiss
+
+    private func summary(_ t: String, _ v: String) -> some View {
+        VStack(spacing: 2) {
+            Text(t).font(.caption2).foregroundStyle(.secondary)
+            Text(v).font(.system(.subheadline, design: .rounded).weight(.bold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity)
+    }
 
     var body: some View {
         if let r = store.project(projectID), let m = r.project.measures.first(where: { $0.id == measureID }) {
-            VStack(spacing: 0) {
+            ZStack {
                 SceneKitView(measure: m, wallMode: wallMode, showDoors: showDoors, showWindows: showWindows,
                              selectedWall: selectedWall) { name in
                     if name.hasPrefix("mur:"), let i = Int(name.dropFirst(4)) {
@@ -241,59 +250,54 @@ struct Room3DView: View {
                         editingOpening = o
                     }
                 }
-                    .frame(maxHeight: .infinity)
-                    .overlay(alignment: .top) {
-                        VStack(spacing: 6) {
+                .ignoresSafeArea(edges: .bottom)
+
+                VStack {
+                    // Filtres : une seule barre compacte
+                    HStack(spacing: 8) {
+                        Menu {
                             Picker("Murs", selection: $wallMode) {
                                 ForEach(WallMode.allCases) { Text($0.rawValue).tag($0) }
                             }
-                            .pickerStyle(.segmented)
-                            HStack(spacing: 8) {
-                                FilterChip(title: "Portes", icon: "door.left.hand.closed", on: $showDoors)
-                                FilterChip(title: "Fenêtres", icon: "window.vertical.closed", on: $showWindows)
+                        } label: {
+                            Label("Murs : \(wallMode.rawValue)", systemImage: "square.stack.3d.up")
+                                .font(.caption.weight(.semibold))
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .overlay(Capsule().stroke(Color.accentColor, lineWidth: 1))
+                        }
+                        FilterChip(title: "Portes", icon: "door.left.hand.closed", on: $showDoors)
+                        FilterChip(title: "Fenêtres", icon: "window.vertical.closed", on: $showWindows)
+                    }
+                    .padding(8)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.top, 8)
+
+                    Spacer()
+
+                    // Carte du bas : l'essentiel et deux actions
+                    VStack(spacing: 10) {
+                        HStack(spacing: 0) {
+                            summary("Plancher", Fmt.A(m.area))
+                            summary("Murs nets", Fmt.A(m.netWallArea))
+                            summary("Hauteur", Fmt.L(m.wallHeight ?? 8 * U.ft))
+                        }
+                        HStack(spacing: 10) {
+                            Button { showDetails = true } label: {
+                                Label("Détails", systemImage: "list.bullet").frame(maxWidth: .infinity)
                             }
-                        }
-                        .frame(maxWidth: 300)
-                        .padding(6)
-                        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-                        .padding(8)
-                    }
-                    .overlay(alignment: .bottomLeading) {
-                        Text("Touchez un mur ou une ouverture pour ses mesures")
-                            .font(.caption2).padding(6).background(.ultraThinMaterial, in: Capsule()).padding(8)
-                    }
-                List {
-                    Section("Surfaces") {
-                        LabeledContent("Plancher", value: Fmt.A(m.area))
-                        LabeledContent("Murs (nets, sans ouvertures)", value: Fmt.A(m.netWallArea))
-                        Stepper(value: Binding(get: { ((m.wallHeight ?? 8 * U.ft) / U.inch).rounded() }, set: { v in
-                            var n = m; n.wallHeight = v * U.inch; store.update(measure: n, in: projectID)
-                        }), in: 60...240, step: 1) {
-                            LabeledContent("Hauteur des murs", value: Fmt.L(m.wallHeight ?? 8 * U.ft))
-                        }
-                    }
-                    Section {
-                        NavigationLink { FramingView(measure: m, client: r.client, project: r.project) } label: {
-                            Label("Ossature et matériaux", systemImage: "hammer")
-                        }
-                    }
-                    Section("Portes, fenêtres et ouvertures") {
-                        let list = m.openings ?? []
-                        ForEach(Array(list.enumerated()), id: \.element.id) { i, o in
-                            let n = list[..<i].filter { $0.type == o.type }.count + 1
-                            Button { editingOpening = o } label: {
-                                LabeledContent("\(o.prefix)\(n) · \(o.label)",
-                                               value: Fmt.opening(o.width, o.height) + (o.sill > 0.05 ? " · allège \(Fmt.S(o.sill))" : ""))
+                            .buttonStyle(.bordered)
+                            Button { addOpening = true } label: {
+                                Label("Ouverture", systemImage: "plus").frame(maxWidth: .infinity)
                             }
-                            .foregroundStyle(.primary)
+                            .buttonStyle(.borderedProminent)
                         }
-                        .onDelete { idx in
-                            var n = m; n.openings?.remove(atOffsets: idx); store.update(measure: n, in: projectID)
-                        }
-                        Button { addOpening = true } label: { Label("Ajouter une ouverture", systemImage: "plus") }
+                        .controlSize(.large)
+                        Text("Touchez un mur ou une ouverture pour ses mesures").font(.caption2).foregroundStyle(.secondary)
                     }
+                    .padding(14)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 20))
+                    .padding(.horizontal, 12).padding(.bottom, 8)
                 }
-                .frame(height: 330)
             }
             .navigationTitle("\(m.name) · 3D")
             .navigationBarTitleDisplayMode(.inline)
@@ -331,6 +335,13 @@ struct Room3DView: View {
             }
             .sheet(item: $editingOpening) { o in
                 OpeningEditSheet(store: store, projectID: projectID, measure: m, opening: o)
+            }
+            .sheet(isPresented: $showDetails) {
+                Room3DDetails(store: store, projectID: projectID, measureID: measureID) { o in
+                    showDetails = false
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { editingOpening = o }
+                }
+                .presentationDetents([.medium, .large])
             }
         } else {
             Text("Mesure supprimée.").foregroundStyle(.secondary)
@@ -450,5 +461,57 @@ struct FilterChip: View {
                 .foregroundStyle(on ? Color.accentColor : .secondary)
         }
         .buttonStyle(.plain)
+    }
+}
+
+
+/// Volet « Détails » de la vue 3D : surfaces, hauteur, ouvertures modifiables, ossature.
+struct Room3DDetails: View {
+    @ObservedObject var store: ClientStore
+    let projectID: UUID
+    let measureID: UUID
+    var onEditOpening: (Opening) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            if let r = store.project(projectID), let m = r.project.measures.first(where: { $0.id == measureID }) {
+                List {
+                    Section("Surfaces") {
+                        LabeledContent("Plancher", value: Fmt.A(m.area))
+                        LabeledContent("Périmètre", value: Fmt.L(m.perimeter))
+                        LabeledContent("Murs (nets, sans ouvertures)", value: Fmt.A(m.netWallArea))
+                        Stepper(value: Binding(get: { ((m.wallHeight ?? 8 * U.ft) / U.inch).rounded() }, set: { v in
+                            var n = m; n.wallHeight = v * U.inch; store.update(measure: n, in: projectID)
+                        }), in: 60...240, step: 1) {
+                            LabeledContent("Hauteur des murs", value: Fmt.L(m.wallHeight ?? 8 * U.ft))
+                        }
+                    }
+                    Section("Portes, fenêtres et ouvertures (\((m.openings ?? []).count))") {
+                        let list = m.openings ?? []
+                        if list.isEmpty { Text("Aucune. Touchez « Ouverture » pour en ajouter.").foregroundStyle(.secondary) }
+                        ForEach(Array(list.enumerated()), id: \.element.id) { i, o in
+                            let n = list[..<i].filter { $0.type == o.type }.count + 1
+                            Button { onEditOpening(o) } label: {
+                                LabeledContent("\(o.prefix)\(n) · \(o.label)",
+                                               value: Fmt.opening(o.width, o.height) + (o.sill > 0.05 ? " · allège \(Fmt.S(o.sill))" : ""))
+                            }
+                            .foregroundStyle(.primary)
+                        }
+                        .onDelete { idx in
+                            var n = m; n.openings?.remove(atOffsets: idx); store.update(measure: n, in: projectID)
+                        }
+                    }
+                    Section {
+                        NavigationLink { FramingView(measure: m, client: r.client, project: r.project) } label: {
+                            Label("Ossature et matériaux", systemImage: "hammer")
+                        }
+                    }
+                }
+                .navigationTitle(m.name)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("OK") { dismiss() } } }
+            }
+        }
     }
 }

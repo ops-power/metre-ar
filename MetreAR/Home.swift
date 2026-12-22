@@ -297,7 +297,7 @@ struct NewProjectSheet: View {
 
 // MARK: - Tableau de bord d'un projet
 
-enum HubRoute: Hashable { case plans, photos, models3D }
+enum HubRoute: Hashable { case plans, photos, models3D, measures }
 
 struct ProjectHub: View {
     @ObservedObject var store: ClientStore
@@ -319,9 +319,8 @@ struct ProjectHub: View {
                 Section { header(c, p) }
                 Section {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], spacing: 12) {
-                        Tile(title: "Mesurer", subtitle: p.isDone ? "Projet terminé" : "\(p.measures.count) mesure\(p.measures.count > 1 ? "s" : "")",
-                             icon: "ruler", color: Color(red: 0.85, green: 0.65, blue: 0)) { capture = .surface }
-                            .disabled(p.isDone)
+                        Tile(title: "Mesures", subtitle: "\(p.measures.count) mesure\(p.measures.count > 1 ? "s" : "")",
+                             icon: "ruler", color: Color(red: 0.85, green: 0.65, blue: 0)) { route = .measures }
                         Tile(title: "Vue 3D", subtitle: "\(p.measures.filter(\.canShow3D).count) modèle(s)",
                              icon: "cube", color: .blue) { route = .models3D }
                         Tile(title: "Plans & PDF", subtitle: "\((p.plans ?? []).count) importé(s)",
@@ -335,8 +334,10 @@ struct ProjectHub: View {
                 .listRowBackground(Color.clear)
 
                 Section {
-                    if p.measures.isEmpty {
-                        Text("Aucune mesure. Touchez « Mesurer ».").foregroundStyle(.secondary)
+                    if !p.isDone {
+                        Button { capture = .surface } label: {
+                            Label("Nouvelle mesure", systemImage: "camera.viewfinder").font(.headline)
+                        }
                     }
                     let recent = Array(p.measures.reversed().prefix(3))
                     ForEach(recent) { m in
@@ -415,6 +416,7 @@ struct ProjectHub: View {
                 case .plans: PlansView(store: store, clientID: c.id, projectID: p.id, lockProject: true)
                 case .photos: ProjectPhotosView(store: store, projectID: p.id, stage: p.isDone ? .done : .progress)
                 case .models3D: Models3DList(store: store, projectID: p.id)
+                case .measures: AllMeasuresView(store: store, projectID: p.id)
                 }
             }
             .fullScreenCover(item: $capture) { CaptureView(store: store, projectID: p.id, start: $0) }
@@ -570,10 +572,24 @@ struct ShareSheet: UIViewControllerRepresentable {
 struct AllMeasuresView: View {
     @ObservedObject var store: ClientStore
     let projectID: UUID
+    @State private var capture: CaptureKind?
+    @State private var manual = false
 
     var body: some View {
-        let list = Array((store.project(projectID)?.project.measures ?? []).reversed())
+        let p = store.project(projectID)?.project
+        let list = Array((p?.measures ?? []).reversed())
         List {
+            if p?.isDone == false {
+                Section {
+                    Button { capture = .surface } label: {
+                        Label("Nouvelle mesure", systemImage: "camera.viewfinder").font(.headline).padding(.vertical, 4)
+                    }
+                    Button { manual = true } label: { Label("Saisie manuelle (sans caméra)", systemImage: "keyboard") }
+                }
+            }
+            if list.isEmpty {
+                Text("Aucune mesure pour l'instant.").foregroundStyle(.secondary)
+            }
             ForEach(list) { m in
                 NavigationLink { PlanScreen(store: store, projectID: projectID, measureID: m.id) } label: {
                     MeasureRow(m: m, image: store.image(m.photo))
@@ -587,5 +603,7 @@ struct AllMeasuresView: View {
         }
         .navigationTitle("Mesures (\(list.count))")
         .navigationBarTitleDisplayMode(.inline)
+        .fullScreenCover(item: $capture) { CaptureView(store: store, projectID: projectID, start: $0) }
+        .sheet(isPresented: $manual) { ManualMeasureForm(store: store, projectID: projectID) }
     }
 }
